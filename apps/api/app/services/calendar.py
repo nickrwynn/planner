@@ -347,7 +347,9 @@ def build_problem_from_db(db: Session, *, user: User, req: SolveRequest) -> Sche
                     window_end = min(window_end, window_start + timedelta(days=7))
                 else:
                     window_end = min(window_end, window_start + timedelta(hours=12))
-                if start < window_start or start >= window_end:
+                end = ensure_utc(b.end_at)
+                # Match the solver: an unlocked session that overlaps the window is regenerated.
+                if end <= window_start or start >= window_end:
                     preserved_sessions.append(b)
         done_minutes = 0
         for b in preserved_sessions:
@@ -897,7 +899,8 @@ def _preserved_minutes_for_task(
                 window_end = min(window_end, window_start + timedelta(days=7))
             else:
                 window_end = min(window_end, window_start + timedelta(hours=12))
-            if start < window_start or start >= window_end:
+            end = ensure_utc(block.end_at)
+            if end <= window_start or start >= window_end:
                 preserved_sessions.append(block)
     done_minutes = 0
     for block in preserved_sessions:
@@ -1281,10 +1284,11 @@ def build_problem_from_learning(
         if block.external_event_id in review_ids and ensure_utc(block.end_at) <= now:
             continue
         start = ensure_utc(block.start_at)
+        end = ensure_utc(block.end_at)
         stays_frozen = (
             block.locked
             or req.scope == "find_a_spot"
-            or start < window_start
+            or end <= window_start
             or start >= window_end
         )
         # Unlocked in-window sittings are regenerated, so they do not consume remaining demand.

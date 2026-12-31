@@ -2,8 +2,8 @@
 
 **Branch:** `cursor/wp-p2-int-02b-6299`  
 **Baseline:** `8c23380` (INT-02A on `main`, Alembic head `0035`)  
-**Local:** `python3 -m pytest -q` → **451 passed**. No new migration.
+**Local:** `python3 -m pytest -q` → **452 passed**. No new migration.
 
-Low mastery or retention adds review demand. Mastery-aware drafts schedule those review sessions without writing mastery or applying intent text before approval. An unlocked review can move when a later fixed commitment overlaps it. In-progress reviews stay on the calendar, and a stale release draft is rejected.
+Low mastery or retention adds review demand. Mastery-aware drafts schedule those review sessions without writing mastery or applying intent text before approval. An unlocked review can move when a later fixed commitment overlaps it. In-progress reviews stay on the calendar, and a stale release draft is rejected. An unlocked session that starts before the regeneration window and overlaps it is regenerated with its full minutes, so approval does not drop scheduled time.
 
 Unexecuted CI is not marked passed.

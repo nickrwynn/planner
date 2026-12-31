@@ -331,6 +331,58 @@ def test_locked_weekly_session_does_not_erase_remaining_effort(client):
     assert sessions, solved["payload"]
 
 
+def test_overlapping_unlocked_session_keeps_scheduled_minutes(client):
+    horizon_start = datetime(2026, 4, 6, 12, 0, tzinfo=UTC)
+    horizon_end = datetime(2026, 4, 8, 12, 0, tzinfo=UTC)
+    task = client.post(
+        "/tasks",
+        json={"title": "Problem set", "estimated_minutes": 60, "task_type": "assignment"},
+    ).json()
+    created = client.post(
+        "/calendar/blocks",
+        json={
+            "task_id": task["id"],
+            "kind": "work_session",
+            "title": "Problem set",
+            "start_at": _iso(horizon_start - timedelta(minutes=30)),
+            "end_at": _iso(horizon_start + timedelta(minutes=30)),
+        },
+    )
+    assert created.status_code == 200
+    state = client.get("/calendar/state").json()
+    solved = client.post(
+        "/calendar/solve",
+        json={
+            "horizon_start": _iso(horizon_start),
+            "horizon_end": _iso(horizon_end),
+            "profile": "balanced",
+            "scope": "week",
+            "expected_version": state["calendar_version"],
+        },
+    )
+    assert solved.status_code == 200
+    body = solved.json()
+    assert body["solver_status"] in {"OPTIMAL", "FEASIBLE"}
+    scheduled = 0
+    for session in body["payload"]["sessions"]:
+        if session.get("task_id") != task["id"]:
+            continue
+        start = datetime.fromisoformat(session["start"])
+        end = datetime.fromisoformat(session["end"])
+        scheduled += int((end - start).total_seconds() // 60)
+    assert scheduled == 60
+    approved = client.post(f"/calendar/proposals/{body['id']}/approve", json={})
+    assert approved.status_code == 200
+    kept = 0
+    for block in client.get("/calendar/blocks").json():
+        if block.get("task_id") != task["id"] or block.get("kind") != "work_session":
+            continue
+        start = datetime.fromisoformat(block["start_at"])
+        end = datetime.fromisoformat(block["end_at"])
+        kept += int((end - start).total_seconds() // 60)
+    assert kept == 60
+
+
 def test_short_today_horizon_does_not_duplicate_later_session(client):
     task = client.post("/tasks", json={"title": "Lab", "estimated_minutes": 60}).json()
     client.post(
