@@ -33,13 +33,50 @@ STEP_TO_STAGE = {
 }
 
 
+ACTION_TO_STEP = {
+    "comment": "highlight_ask",
+    "ask_cursor": "highlight_ask",
+    "read_aloud": "read",
+    "summarize": "summarize",
+    "hide_recall_summarize": "summarize",
+    "flashcards": "review",
+    "quiz": "review",
+    "sample_problem": "review",
+}
+
+
 def _task_kind(task: Task) -> str:
     logistics = task.logistics_json or {}
     return str(logistics.get("kind") or "")
 
 
+def _is_studyflow_task(task: Task) -> bool:
+    logistics = task.logistics_json or {}
+    return _task_kind(task) == "studyflow" or logistics.get("studyflow") is True
+
+
+def _live_step_key(run: StudyFlowRun) -> str:
+    progress = run.progress_json or {}
+    excerpts = progress.get("excerpts") or []
+    active_id = progress.get("active_excerpt_id")
+    active = next((item for item in excerpts if isinstance(item, dict) and item.get("id") == active_id), None)
+    if active is None and excerpts and isinstance(excerpts[0], dict):
+        active = excerpts[-1]
+    if isinstance(active, dict):
+        steps = active.get("steps") or []
+        index = active.get("cursor_step_index")
+        if isinstance(index, int) and 0 <= index < len(steps) and isinstance(steps[index], dict):
+            action = str(steps[index].get("action") or "")
+            mapped = ACTION_TO_STEP.get(action)
+            if mapped:
+                return mapped
+        if steps:
+            return "highlight_ask"
+    return run.current_step_key or "read"
+
+
 def _studyflow_task_covers_run(task: Task, run: StudyFlowRun, flow: StudyFlow | None) -> bool:
-    if _task_kind(task) != "studyflow":
+    if not _is_studyflow_task(task):
         return False
     logistics = task.logistics_json or {}
     resource_id = logistics.get("resource_id")
@@ -85,7 +122,7 @@ def learning_demand(db: Session, *, user: User, mastery_aware: bool = False) -> 
         flow = flows.get(run.flow_id)
         if any(_studyflow_task_covers_run(task, run, flow) for task in work_tasks):
             continue
-        step_key = run.current_step_key
+        step_key = _live_step_key(run)
         items.append(
             {
                 "kind": "studyflow_run",

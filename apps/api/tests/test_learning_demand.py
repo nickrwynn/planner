@@ -64,3 +64,45 @@ def test_studyflow_calendar_task_is_not_counted_twice(client):
     kinds = [item["kind"] for item in body["items"]]
     assert kinds.count("studyflow_run") == 0
     assert any(item["title"] == "StudyFlow: bonding" for item in body["items"])
+
+
+def test_studyflow_flag_suppresses_matching_run(client):
+    course = client.post("/courses", json={"name": "Biology"}).json()
+    client.get(f"/study-flows/by-course/{course['id']}")
+    client.post(
+        "/tasks",
+        json={
+            "title": "StudyFlow flag only",
+            "task_type": "reading",
+            "estimated_minutes": 45,
+            "logistics_json": {"kind": "reading", "course_id": course["id"], "studyflow": True},
+        },
+    )
+    body = client.get("/learning/demand").json()
+    assert [item["kind"] for item in body["items"]].count("studyflow_run") == 0
+
+
+def test_studyflow_stage_follows_live_excerpt_progress(client, db_session):
+    from uuid import UUID
+    from app.models.study_flow import StudyFlowRun
+
+    course = client.post("/courses", json={"name": "History"}).json()
+    flow = client.get(f"/study-flows/by-course/{course['id']}").json()
+    run = db_session.get(StudyFlowRun, UUID(flow["active_run"]["id"]))
+    run.progress_json = {
+        "active_excerpt_id": "ex-1",
+        "excerpts": [
+            {
+                "id": "ex-1",
+                "cursor_step_index": 0,
+                "steps": [{"id": "s1", "action": "summarize", "status": "active"}],
+            }
+        ],
+    }
+    db_session.add(run)
+    db_session.commit()
+    body = client.get("/learning/demand").json()
+    run_items = [item for item in body["items"] if item["kind"] == "studyflow_run"]
+    assert run_items
+    assert run_items[0]["step_key"] == "summarize"
+    assert run_items[0]["stage"] == "consolidation"
