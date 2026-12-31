@@ -79,6 +79,8 @@ services:
     volumes:
       - ./apps/api:/app
       - ./data:/data
+      # `make test-api` runs pytest in this container; keep the Compose contract readable.
+      - ./docker-compose.yml:/app/docker-compose.yml:ro
     depends_on:
       - postgres
       - redis

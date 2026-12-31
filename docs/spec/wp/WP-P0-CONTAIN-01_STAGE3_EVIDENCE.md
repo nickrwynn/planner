@@ -55,6 +55,7 @@ Environment: this agent VM, Python 3.12, `apps/api` working directory. Docker is
 | `python3 -m pytest -q tests/test_contain_compose.py tests/test_startup_config.py tests/test_auth_register_login.py` | 20 passed |
 | `python3 -m pytest --collect-only -q` | 152 tests collected |
 | `python3 -m pytest -q` | 152 passed |
+| Bugbot Compose-path finding | Confirmed: container `/app/tests` cannot use `parents[3]`. Finder now walks parents and reads the read-only Compose mount at `/app/docker-compose.yml`. Local suite still 152 passed. |
 
 Baseline collect count on the pre-change tree was 145 in the CI-01 plan. This package adds 7 tests: 3 Compose contract tests and 4 production-storage tests. Existing claim-on-register coverage remains.
 
