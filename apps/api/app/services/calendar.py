@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import re
+from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from uuid import UUID
 
@@ -380,6 +382,7 @@ def build_problem_from_db(db: Session, *, user: User, req: SolveRequest) -> Sche
                 max_session_minutes=int(logistics.get("max_session_minutes") or 120),
                 priority=int(task.priority_score or 0),
                 depends_on=depends.get(str(task.id), []),
+                task_type=task.task_type,
             )
         )
 
@@ -1248,23 +1251,38 @@ def build_problem_from_learning(
     extras = extra_tasks_from_demand(demand)
     existing_ids = {task.task_id for task in problem.tasks}
     synthetic_ids: set[str] = set()
+    live_learning_ids = {extra.task_id for extra in extras}
     preserved_minutes: dict[str, int] = {}
+    learning_keys: dict[str, str] = {}
     for block in list_blocks(db, user=user):
         if block.kind != "work_session" or not block.external_event_id:
             continue
         if block.source != "learning":
             continue
+        learning_keys[str(block.id)] = str(block.external_event_id)
         # A completed sitting does not cover the next StudyFlow stage.
         if block.completed:
             continue
         minutes = int((ensure_utc(block.end_at) - ensure_utc(block.start_at)).total_seconds() // 60)
         preserved_minutes[block.external_event_id] = preserved_minutes.get(block.external_event_id, 0) + minutes
+    mapped_sessions = []
+    for session in problem.existing_sessions:
+        key = learning_keys.get(session.block_id or "")
+        if not key:
+            mapped_sessions.append(session)
+            continue
+        # A covering task now owns this StudyFlow work; drop the earlier synthetic sitting.
+        if key not in live_learning_ids and not session.locked and not session.completed:
+            continue
+        mapped_sessions.append(replace(session, task_id=session.task_id or key))
+    problem.existing_sessions = mapped_sessions
     for extra in extras:
         if extra.task_id in existing_ids:
             continue
         extra.remaining_minutes = max(0, extra.remaining_minutes - preserved_minutes.get(extra.task_id, 0))
         if extra.remaining_minutes <= 0:
             synthetic_ids.add(extra.task_id)
+            problem.covered_task_ids.append(extra.task_id)
             continue
         problem.tasks.append(extra)
         synthetic_ids.add(extra.task_id)

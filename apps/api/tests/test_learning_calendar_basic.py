@@ -8,6 +8,27 @@ def _horizon():
     return start, start + timedelta(days=2)
 
 
+def _start_studyflow_run(client, db_session, course_id: str) -> dict:
+    from uuid import UUID
+    from app.models.study_flow import StudyFlowRun
+
+    flow = client.get(f"/study-flows/by-course/{course_id}").json()
+    run = db_session.get(StudyFlowRun, UUID(flow["active_run"]["id"]))
+    run.progress_json = {
+        "active_excerpt_id": "ex-1",
+        "excerpts": [
+            {
+                "id": "ex-1",
+                "cursor_step_index": 0,
+                "steps": [{"id": "s1", "action": "read_aloud", "status": "active"}],
+            }
+        ],
+    }
+    db_session.add(run)
+    db_session.commit()
+    return flow
+
+
 def test_from_learning_creates_drafts_only(client):
     client.post("/tasks", json={"title": "Lab writeup", "estimated_minutes": 60, "task_type": "assignment"})
     start, end = _horizon()
@@ -28,9 +49,9 @@ def test_from_learning_creates_drafts_only(client):
     assert not any(b["kind"] == "work_session" for b in blocks)
 
 
-def test_from_learning_schedules_studyflow_demand(client):
+def test_from_learning_schedules_studyflow_demand(client, db_session):
     course = client.post("/courses", json={"name": "Biology"}).json()
-    client.get(f"/study-flows/by-course/{course['id']}")
+    _start_studyflow_run(client, db_session, course["id"])
     start, end = _horizon()
     res = client.post(
         "/calendar/from-learning",
@@ -123,7 +144,7 @@ def test_completed_studyflow_session_does_not_block_later_stage(client, db_sessi
     from app.models.calendar import CalendarBlock
 
     course = client.post("/courses", json={"name": "Biology"}).json()
-    client.get(f"/study-flows/by-course/{course['id']}")
+    _start_studyflow_run(client, db_session, course["id"])
     start, end = _horizon()
     first = client.post(
         "/calendar/from-learning",
@@ -148,7 +169,7 @@ def test_finished_run_marks_learning_draft_stale(client, db_session):
     from app.models.study_flow import StudyFlowRun
 
     course = client.post("/courses", json={"name": "Chemistry"}).json()
-    flow = client.get(f"/study-flows/by-course/{course['id']}").json()
+    flow = _start_studyflow_run(client, db_session, course["id"])
     start, end = _horizon()
     draft = client.post(
         "/calendar/from-learning",
@@ -163,9 +184,9 @@ def test_finished_run_marks_learning_draft_stale(client, db_session):
     assert approved.json()["detail"] == "STALE_PROPOSAL"
 
 
-def test_approved_studyflow_session_is_not_scheduled_twice(client):
+def test_approved_studyflow_session_is_not_scheduled_twice(client, db_session):
     course = client.post("/courses", json={"name": "Biology"}).json()
-    client.get(f"/study-flows/by-course/{course['id']}")
+    _start_studyflow_run(client, db_session, course["id"])
     start, end = _horizon()
     first = client.post(
         "/calendar/from-learning",
@@ -183,3 +204,38 @@ def test_approved_studyflow_session_is_not_scheduled_twice(client):
     ).json()
     sessions = [s for alt in second["alternatives"] for s in alt["sessions"] if str(s["title"]).startswith("StudyFlow")]
     assert len(sessions) == 1
+
+
+def test_covering_task_drops_earlier_studyflow_session(client, db_session):
+    course = client.post("/courses", json={"name": "Biology"}).json()
+    _start_studyflow_run(client, db_session, course["id"])
+    start, end = _horizon()
+    first = client.post(
+        "/calendar/from-learning",
+        json={"horizon_start": start.isoformat(), "horizon_end": end.isoformat(), "scope": "week"},
+    ).json()
+    assert client.post(f"/calendar/proposals/{first['alternatives'][0]['id']}/approve").status_code == 200
+    assert any(str(b["title"]).startswith("StudyFlow") for b in client.get("/calendar/blocks").json())
+    client.post(
+        "/tasks",
+        json={
+            "title": "StudyFlow: bonding",
+            "task_type": "reading",
+            "estimated_minutes": 45,
+            "logistics_json": {"kind": "studyflow", "course_id": course["id"], "studyflow": True},
+        },
+    )
+    second = client.post(
+        "/calendar/from-learning",
+        json={"horizon_start": start.isoformat(), "horizon_end": end.isoformat(), "scope": "week"},
+    ).json()
+    assert second["count"] >= 1
+    for alt in second["alternatives"]:
+        titles = [session["title"] for session in alt["sessions"]]
+        assert "StudyFlow: bonding" in titles
+        assert not any(str(title).startswith("StudyFlow ") for title in titles)
+    approved = client.post(f"/calendar/proposals/{second['alternatives'][0]['id']}/approve")
+    assert approved.status_code == 200
+    titles = [block["title"] for block in client.get("/calendar/blocks").json() if block["kind"] == "work_session"]
+    assert "StudyFlow: bonding" in titles
+    assert not any(str(title).startswith("StudyFlow ") for title in titles)
