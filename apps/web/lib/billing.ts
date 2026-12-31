@@ -36,7 +36,7 @@ export type Entitlement = {
 type StoreKitPlugin = {
   purchase(options: { productId: string }): Promise<{ signedTransaction: string; productId: string }>;
   restore(): Promise<{ signedTransactions: string[] }>;
-  finish(options: { productId: string }): Promise<void>;
+  finish(options?: { productId?: string }): Promise<void>;
 };
 
 const StoreKit = registerPlugin<StoreKitPlugin>("StoreKit");
@@ -70,9 +70,11 @@ export async function restorePurchases(): Promise<Entitlement> {
   if (!result.signedTransactions.length) {
     return loadEntitlements();
   }
-  return apiPost<Entitlement>("/billing/storekit/restore", {
+  const entitlement = await apiPost<Entitlement>("/billing/storekit/restore", {
     signed_transactions: result.signedTransactions,
   });
+  await StoreKit.finish({});
+  return entitlement;
 }
 
 export function exportAccount(): Promise<unknown> {

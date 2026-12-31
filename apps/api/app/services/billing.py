@@ -402,8 +402,11 @@ def apply_signed_transaction(db: Session, user: User, token: str, settings: Sett
                 status_code=status.HTTP_409_CONFLICT,
                 detail="Transaction already belongs to another account",
             )
-        if claimed is not None and claimed.status in {"refunded", "revoked"}:
-            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Transaction has been refunded or revoked")
+        if claimed is not None and claimed.status in {"refunded", "revoked", "expired"}:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Transaction is no longer active")
+    expires_at = transaction_expires_at(payload)
+    if expires_at is not None and expires_at < utcnow():
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Transaction has expired")
     source = "test" if token.startswith("sftest.") else "storekit"
     granted = apply_product_grant(
         db,
@@ -411,7 +414,7 @@ def apply_signed_transaction(db: Session, user: User, token: str, settings: Sett
         product_id=product_id,
         source=source,
         original_transaction_id=original_id,
-        expires_at=transaction_expires_at(payload),
+        expires_at=expires_at,
         settings=settings,
     )
     if original_id:
@@ -429,6 +432,8 @@ def _claim_transaction(db: Session, user: User, original_id: str, product_id: st
                 status_code=status.HTTP_409_CONFLICT,
                 detail="Transaction already belongs to another account",
             )
+        if existing.status in {"refunded", "revoked", "expired"}:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Transaction is no longer active")
         existing.product_id = product_id
         existing.plan = plan
         existing.status = "active"
@@ -465,26 +470,46 @@ def restore_signed_transactions(db: Session, user: User, tokens: list[str], sett
         payload = verify_signed_transaction(token, settings)
         if payload.get("revocationDate") or payload.get("revocation_date") or payload.get("refunded"):
             continue
+        expires = transaction_expires_at(payload)
+        if expires is not None and expires < utcnow():
+            continue
         product_id = transaction_product_id(payload)
         if not product_id:
             continue
+        original_id = transaction_original_id(payload) or None
+        if original_id:
+            claimed = db.execute(
+                select(BillingTransaction).where(BillingTransaction.original_transaction_id == original_id)
+            ).scalars().first()
+            if claimed is not None and claimed.status in {"refunded", "revoked", "expired"}:
+                continue
         product = product_by_id(product_id, settings)
         rank = PLAN_RANK.get(product["plan"], 0)
-        expires = transaction_expires_at(payload)
         candidate = (rank, expires, token)
         if best is None or candidate[0] > best[0] or (
             candidate[0] == best[0] and (candidate[1] or utcnow()) >= (best[1] or utcnow())
         ):
             best = candidate
-        original_id = transaction_original_id(payload) or None
-        if original_id:
-            _claim_transaction(db, user, original_id, product_id, product["plan"])
     if best is None:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="No active transactions to restore")
     return apply_signed_transaction(db, user, best[2], settings)
 
 
-def apply_storekit_notification(db: Session, payload: dict) -> dict:
+def _unwrap_notification_payload(payload: dict, settings: Settings | None = None) -> dict:
+    settings = settings or get_settings()
+    data = payload.get("data") if isinstance(payload.get("data"), dict) else {}
+    signed = data.get("signedTransactionInfo") or payload.get("signedTransactionInfo")
+    if not signed:
+        return payload
+    nested = verify_signed_transaction(str(signed), settings)
+    merged = dict(payload)
+    merged.update(nested)
+    return merged
+
+
+def apply_storekit_notification(db: Session, payload: dict, settings: Settings | None = None) -> dict:
+    settings = settings or get_settings()
+    payload = _unwrap_notification_payload(payload, settings)
     notification = str(payload.get("notificationType") or payload.get("notification_type") or "").upper()
     original_id = transaction_original_id(payload) or str(payload.get("originalTransactionId") or "")
     if not original_id:
@@ -498,17 +523,36 @@ def apply_storekit_notification(db: Session, payload: dict) -> dict:
     sub = _subscription_for(db, claimed.user_id)
     if user is None or sub is None:
         return {"ok": True, "notification": notification, "updated": False}
+    current_id = sub.original_transaction_id
+    is_current = not current_id or current_id == original_id
     if notification in {"REFUND", "REVOKE", "EXPIRED", "GRACE_PERIOD_EXPIRED"}:
         claimed.status = "refunded" if notification in {"REFUND", "REVOKE"} else "expired"
-        sub.status = "expired"
-        sub.plan = "free"
-        sub.source = "free"
         db.add(claimed)
+        db.commit()
+        if is_current:
+            sub.status = "expired"
+            sub.plan = "free"
+            sub.source = "free"
+            db.add(sub)
+            db.commit()
+            refresh_entitlement(db, user)
+            return {"ok": True, "notification": notification, "updated": True}
+        return {"ok": True, "notification": notification, "updated": False}
+    if notification == "DID_CHANGE_RENEWAL_STATUS":
+        if not is_current:
+            return {"ok": True, "notification": notification, "updated": False}
+        subtype = str(payload.get("subtype") or "").upper()
+        auto_renew = payload.get("autoRenewStatus")
+        disabled = subtype == "AUTO_RENEW_DISABLED" or auto_renew in {0, "0", False}
+        sub.cancel_at_period_end = bool(disabled)
+        if not disabled:
+            sub.cancel_at_period_end = False
         db.add(sub)
         db.commit()
-        refresh_entitlement(db, user)
         return {"ok": True, "notification": notification, "updated": True}
-    if notification in {"DID_RENEW", "SUBSCRIBED", "DID_CHANGE_RENEWAL_STATUS"}:
+    if notification in {"DID_RENEW", "SUBSCRIBED"}:
+        if not is_current and PLAN_RANK.get(claimed.plan, 0) < PLAN_RANK.get(sub.plan, 0):
+            return {"ok": True, "notification": notification, "updated": False}
         product_id = transaction_product_id(payload) or claimed.product_id
         apply_product_grant(
             db,
@@ -518,6 +562,9 @@ def apply_storekit_notification(db: Session, payload: dict) -> dict:
             original_transaction_id=original_id,
             expires_at=transaction_expires_at(payload),
         )
+        claimed.status = "active"
+        db.add(claimed)
+        db.commit()
         return {"ok": True, "notification": notification, "updated": True}
     return {"ok": True, "notification": notification, "updated": False}
 

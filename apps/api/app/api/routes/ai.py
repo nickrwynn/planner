@@ -63,6 +63,10 @@ from app.models.study_artifact import StudyArtifact
 from app.models.user import User
 from app.services.billing import record_ai_usage_ledger, refund_ai_reservation, require_ai_budget
 
+
+def _refund_failed_ai(db: Session, user: User, endpoint: str) -> None:
+    refund_ai_reservation(db, user, endpoint)
+
 router = APIRouter(prefix="/ai", tags=["ai"])
 
 
@@ -693,12 +697,14 @@ def handwriting(payload: HandwritingRequest, db: Session = Depends(get_db_from_r
         row = db.get(AIUsageLog, reservation.id) if reservation is not None else None
         if row is None or row.status == "reserved":
             _fail_reservation(db, reservation, llm=llm or getattr(ctx, "last_llm", None), ctx=ctx)
+        _refund_failed_ai(db, user, "/ai/handwriting")
         raise
     except Exception as exc:
         try:
             db.rollback()
         except Exception:
             pass
+        _refund_failed_ai(db, user, "/ai/handwriting")
         _record_ai_usage(
             db,
             user_id=user.id,
@@ -772,12 +778,14 @@ def regenerate_artifact(
     require_ai_budget(db, user, "/ai/artifacts/regenerate")
     art = db.get(StudyArtifact, artifact_id)
     if not art or art.user_id != user.id:
+        _refund_failed_ai(db, user, "/ai/artifacts/regenerate")
         raise HTTPException(status_code=404, detail="Artifact not found")
 
     source_ids = payload.resource_ids or []
     if not source_ids:
         source_ids = [UUID(str(x)) for x in (art.source_resource_ids_json or [])]
     if not source_ids:
+        _refund_failed_ai(db, user, "/ai/artifacts/regenerate")
         raise HTTPException(status_code=422, detail="No source resources available to regenerate artifact")
 
     course_id = payload.course_id if payload.course_id is not None else art.course_id
@@ -820,15 +828,19 @@ def regenerate_artifact(
             last_llm = ctx.last_llm
     except HTTPException:
         _fail_reservation(db, reservation, llm=last_llm or getattr(ctx, "last_llm", None), ctx=ctx)
+        _refund_failed_ai(db, user, "/ai/artifacts/regenerate")
         raise
     except ValueError as e:
         _fail_reservation(db, reservation, llm=last_llm or getattr(ctx, "last_llm", None), ctx=ctx)
+        _refund_failed_ai(db, user, "/ai/artifacts/regenerate")
         raise HTTPException(status_code=422, detail=str(e)) from e
     except ValidationError as e:
         _fail_reservation(db, reservation, llm=last_llm or getattr(ctx, "last_llm", None), ctx=ctx)
+        _refund_failed_ai(db, user, "/ai/artifacts/regenerate")
         raise HTTPException(status_code=422, detail=str(e)) from e
     except Exception:
         _fail_reservation(db, reservation, llm=last_llm or getattr(ctx, "last_llm", None), ctx=ctx)
+        _refund_failed_ai(db, user, "/ai/artifacts/regenerate")
         raise
     if reservation is not None:
         _record_usage_or_discard_artifact(
@@ -927,12 +939,15 @@ def summaries(payload: GenerateBaseRequest, db: Session = Depends(get_db_from_re
             last_llm = ctx.last_llm
     except ValueError as e:
         _fail_reservation(db, reservation, llm=last_llm or getattr(ctx, "last_llm", None), ctx=ctx)
+        _refund_failed_ai(db, user, "/ai/summaries")
         raise HTTPException(status_code=422, detail=str(e)) from e
     except ValidationError as e:
         _fail_reservation(db, reservation, llm=last_llm or getattr(ctx, "last_llm", None), ctx=ctx)
+        _refund_failed_ai(db, user, "/ai/summaries")
         raise HTTPException(status_code=422, detail=str(e)) from e
     except Exception:
         _fail_reservation(db, reservation, llm=last_llm or getattr(ctx, "last_llm", None), ctx=ctx)
+        _refund_failed_ai(db, user, "/ai/summaries")
         raise
     obj = art.content_json or {}
     _record_usage_or_discard_artifact(
@@ -978,12 +993,15 @@ def flashcards(payload: GenerateBaseRequest, db: Session = Depends(get_db_from_r
             last_llm = ctx.last_llm
     except ValueError as e:
         _fail_reservation(db, reservation, llm=last_llm or getattr(ctx, "last_llm", None), ctx=ctx)
+        _refund_failed_ai(db, user, "/ai/flashcards")
         raise HTTPException(status_code=422, detail=str(e)) from e
     except ValidationError as e:
         _fail_reservation(db, reservation, llm=last_llm or getattr(ctx, "last_llm", None), ctx=ctx)
+        _refund_failed_ai(db, user, "/ai/flashcards")
         raise HTTPException(status_code=422, detail=str(e)) from e
     except Exception:
         _fail_reservation(db, reservation, llm=last_llm or getattr(ctx, "last_llm", None), ctx=ctx)
+        _refund_failed_ai(db, user, "/ai/flashcards")
         raise
     obj = art.content_json or {}
     _record_usage_or_discard_artifact(
@@ -1029,12 +1047,15 @@ def quizzes(payload: GenerateBaseRequest, db: Session = Depends(get_db_from_requ
             last_llm = ctx.last_llm
     except ValueError as e:
         _fail_reservation(db, reservation, llm=last_llm or getattr(ctx, "last_llm", None), ctx=ctx)
+        _refund_failed_ai(db, user, "/ai/quizzes")
         raise HTTPException(status_code=422, detail=str(e)) from e
     except ValidationError as e:
         _fail_reservation(db, reservation, llm=last_llm or getattr(ctx, "last_llm", None), ctx=ctx)
+        _refund_failed_ai(db, user, "/ai/quizzes")
         raise HTTPException(status_code=422, detail=str(e)) from e
     except Exception:
         _fail_reservation(db, reservation, llm=last_llm or getattr(ctx, "last_llm", None), ctx=ctx)
+        _refund_failed_ai(db, user, "/ai/quizzes")
         raise
     obj = art.content_json or {}
     _record_usage_or_discard_artifact(
@@ -1084,12 +1105,15 @@ def sample_problems(payload: GenerateBaseRequest, db: Session = Depends(get_db_f
             last_llm = ctx.last_llm
     except ValueError as e:
         _fail_reservation(db, reservation, llm=last_llm or getattr(ctx, "last_llm", None), ctx=ctx)
+        _refund_failed_ai(db, user, "/ai/sample-problems")
         raise HTTPException(status_code=422, detail=str(e)) from e
     except ValidationError as e:
         _fail_reservation(db, reservation, llm=last_llm or getattr(ctx, "last_llm", None), ctx=ctx)
+        _refund_failed_ai(db, user, "/ai/sample-problems")
         raise HTTPException(status_code=422, detail=str(e)) from e
     except Exception:
         _fail_reservation(db, reservation, llm=last_llm or getattr(ctx, "last_llm", None), ctx=ctx)
+        _refund_failed_ai(db, user, "/ai/sample-problems")
         raise
     obj = art.content_json or {}
     _record_usage_or_discard_artifact(

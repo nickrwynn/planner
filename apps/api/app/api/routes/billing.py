@@ -137,7 +137,7 @@ def restore_storekit(
 def storekit_notifications(body: StoreKitNotificationIn, db: Session = Depends(get_db_from_request)):
     settings = get_settings()
     payload = verify_signed_transaction(body.signedPayload, settings)
-    return apply_storekit_notification(db, payload)
+    return apply_storekit_notification(db, payload, settings)
 
 
 @router.get("/export")

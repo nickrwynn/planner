@@ -12,7 +12,7 @@ Implementation commit before this evidence SHA stamp: `3e0e4bfc2f3b798fde8680941
 
 | Command | Result |
 | --- | --- |
-| `python3 -m pytest -q` in `apps/api` | **158 passed** |
+| `python3 -m pytest -q` in `apps/api` | **168 passed** |
 | `python3 scripts/check_migrations.py` in `apps/api` | Migration integrity OK (26 files) |
 | `python3 ../../scripts/check_web_api_contracts.py` from `apps/api` | Web/API contract check OK |
 | `pnpm lint` | passed (existing hook warnings only) |
@@ -35,7 +35,7 @@ Implementation commit before this evidence SHA stamp: `3e0e4bfc2f3b798fde8680941
 | T-AI-002 usage remaining reported | passed |
 | T-AI-002b free-tier AI cap returns 402 | passed |
 | T-COM-009 bearer required for entitlements | passed |
-| Existing API tests | 158 passed; none skipped or deleted |
+| Existing API tests | 168 passed; none skipped or deleted |
 
 ## Local UI notes
 

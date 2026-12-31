@@ -317,6 +317,162 @@ def test_refund_notification_downgrades_plan(client):
     assert after.json()["plan"] == "free"
 
 
+def test_expired_transaction_cannot_be_granted_again(client):
+    settings = get_settings()
+    token = sign_test_transaction(
+        {
+            "product_id": settings.apple_iap_complete_monthly_id,
+            "original_transaction_id": "orig-expire-complete",
+        },
+        settings.billing_test_hmac_secret,
+    )
+    assert client.post("/billing/storekit/transactions", json={"signed_transaction": token}).status_code == 200
+    notice = sign_test_transaction(
+        {
+            "notificationType": "EXPIRED",
+            "original_transaction_id": "orig-expire-complete",
+            "product_id": settings.apple_iap_complete_monthly_id,
+        },
+        settings.billing_test_hmac_secret,
+    )
+    assert client.post("/billing/storekit/notifications", json={"signedPayload": notice}).json()["updated"] is True
+    again = client.post("/billing/storekit/transactions", json={"signed_transaction": token})
+    assert again.status_code == 400
+
+
+def test_restore_skips_expired_higher_plan(client):
+    settings = get_settings()
+    expired_complete = sign_test_transaction(
+        {
+            "product_id": settings.apple_iap_complete_yearly_id,
+            "original_transaction_id": "orig-expired-complete",
+            "expires_at": "2020-01-01T00:00:00+00:00",
+        },
+        settings.billing_test_hmac_secret,
+    )
+    active_calendar = sign_test_transaction(
+        {
+            "product_id": settings.apple_iap_calendar_monthly_id,
+            "original_transaction_id": "orig-active-calendar",
+            "expires_at": "2099-01-01T00:00:00+00:00",
+        },
+        settings.billing_test_hmac_secret,
+    )
+    res = client.post(
+        "/billing/storekit/restore",
+        json={"signed_transactions": [expired_complete, active_calendar]},
+    )
+    assert res.status_code == 200, res.text
+    assert res.json()["plan"] == "calendar"
+
+
+def test_old_refund_does_not_downgrade_current_plan(client):
+    settings = get_settings()
+    old = sign_test_transaction(
+        {
+            "product_id": settings.apple_iap_calendar_monthly_id,
+            "original_transaction_id": "orig-old-plan",
+        },
+        settings.billing_test_hmac_secret,
+    )
+    current = sign_test_transaction(
+        {
+            "product_id": settings.apple_iap_complete_monthly_id,
+            "original_transaction_id": "orig-current-plan",
+        },
+        settings.billing_test_hmac_secret,
+    )
+    assert client.post("/billing/storekit/transactions", json={"signed_transaction": old}).status_code == 200
+    assert client.post("/billing/storekit/transactions", json={"signed_transaction": current}).status_code == 200
+    notice = sign_test_transaction(
+        {
+            "notificationType": "REFUND",
+            "original_transaction_id": "orig-old-plan",
+            "product_id": settings.apple_iap_calendar_monthly_id,
+        },
+        settings.billing_test_hmac_secret,
+    )
+    res = client.post("/billing/storekit/notifications", json={"signedPayload": notice})
+    assert res.status_code == 200
+    assert res.json()["updated"] is False
+    assert client.get("/billing/entitlements").json()["plan"] == "complete"
+
+
+def test_nested_apple_notification_updates_plan(client):
+    settings = get_settings()
+    purchase = sign_test_transaction(
+        {
+            "product_id": settings.apple_iap_complete_monthly_id,
+            "original_transaction_id": "orig-nested-complete",
+        },
+        settings.billing_test_hmac_secret,
+    )
+    assert client.post("/billing/storekit/transactions", json={"signed_transaction": purchase}).status_code == 200
+    nested = sign_test_transaction(
+        {
+            "product_id": settings.apple_iap_complete_monthly_id,
+            "original_transaction_id": "orig-nested-complete",
+        },
+        settings.billing_test_hmac_secret,
+    )
+    notice = sign_test_transaction(
+        {
+            "notificationType": "REFUND",
+            "data": {"signedTransactionInfo": nested},
+        },
+        settings.billing_test_hmac_secret,
+    )
+    res = client.post("/billing/storekit/notifications", json={"signedPayload": notice})
+    assert res.status_code == 200, res.text
+    assert res.json()["updated"] is True
+    assert client.get("/billing/entitlements").json()["plan"] == "free"
+
+
+def test_renewal_status_does_not_extend_period(client, db_session):
+    settings = get_settings()
+    token = sign_test_transaction(
+        {
+            "product_id": settings.apple_iap_calendar_monthly_id,
+            "original_transaction_id": "orig-renew-status",
+            "expires_at": "2099-06-01T00:00:00+00:00",
+        },
+        settings.billing_test_hmac_secret,
+    )
+    granted = client.post("/billing/storekit/transactions", json={"signed_transaction": token})
+    assert granted.status_code == 200
+    before = granted.json()["current_period_end"]
+    notice = sign_test_transaction(
+        {
+            "notificationType": "DID_CHANGE_RENEWAL_STATUS",
+            "subtype": "AUTO_RENEW_DISABLED",
+            "original_transaction_id": "orig-renew-status",
+            "product_id": settings.apple_iap_calendar_monthly_id,
+        },
+        settings.billing_test_hmac_secret,
+    )
+    res = client.post("/billing/storekit/notifications", json={"signedPayload": notice})
+    assert res.status_code == 200, res.text
+    after = client.get("/billing/entitlements").json()
+    assert after["plan"] == "calendar"
+    assert after["current_period_end"] == before
+    from app.models.subscription import Subscription
+    from app.models.user import User
+    from sqlalchemy import select
+
+    user = db_session.execute(select(User).order_by(User.created_at.asc())).scalars().first()
+    sub = db_session.execute(select(Subscription).where(Subscription.user_id == user.id)).scalars().first()
+    db_session.refresh(sub)
+    assert sub.cancel_at_period_end is True
+
+
+def test_failed_summary_refunds_ai_reservation(client, db_session):
+    before = client.get("/billing/usage").json()["ai_requests_used_today"]
+    res = client.post("/ai/summaries", json={"resource_ids": []})
+    assert res.status_code == 422
+    after = client.get("/billing/usage").json()["ai_requests_used_today"]
+    assert after == before
+
+
 def test_production_profile_rejects_test_purchase(monkeypatch, tmp_path, test_database_url, engine):
     monkeypatch.setenv("DATABASE_URL", test_database_url)
     monkeypatch.setenv("STORAGE_ROOT", str(tmp_path / "uploads"))
