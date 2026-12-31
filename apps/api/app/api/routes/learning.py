@@ -130,7 +130,19 @@ def effectiveness(db: Session = Depends(get_db_from_request), user=Depends(get_c
 
 
 @router.get("/demand")
-def demand(db: Session = Depends(get_db_from_request), user=Depends(get_current_user)):
+def demand(
+    mastery_aware: bool = False,
+    db: Session = Depends(get_db_from_request),
+    user=Depends(get_current_user),
+):
     from app.learning.demand import learning_demand
 
-    return learning_demand(db, user=user, mastery_aware=False)
+    return learning_demand(db, user=user, mastery_aware=mastery_aware)
+
+
+@router.post("/duration/estimate")
+def duration_estimate(payload: dict, user=Depends(get_current_user)):
+    from app.learning.duration import estimate_duration
+
+    _ = user
+    return estimate_duration(payload.get("observations") or [], fallback_minutes=int(payload.get("fallback_minutes") or 60))

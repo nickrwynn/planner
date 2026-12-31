@@ -200,6 +200,22 @@ def calendar_from_learning(
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
+@router.post("/from-learning/mastery")
+def calendar_from_learning_mastery(
+    payload: AlternativesRequest,
+    db: Session = Depends(get_db_from_request),
+    user=Depends(get_current_user),
+):
+    from app.learning.demand import learning_demand
+
+    demand = learning_demand(db, user=user, mastery_aware=True)
+    generated = calendar_service.alternatives_for_user(db, user=user, req=payload)
+    generated["demand"] = demand
+    generated["calendar_writes_mastery"] = False
+    generated["user_must_approve_calendar_changes"] = True
+    return generated
+
+
 @router.post("/feasibility")
 def calendar_feasibility(
     payload: SolveRequest,
