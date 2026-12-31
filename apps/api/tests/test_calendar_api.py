@@ -93,8 +93,12 @@ def test_solve_approve_stale_and_undo(client):
     blocks = client.get("/calendar/blocks").json()
     assert any(b["kind"] == "work_session" for b in blocks)
 
+    before_undo = client.get("/calendar/blocks").json()
+    assert any(b["kind"] == "work_session" for b in before_undo)
     undone = client.post("/calendar/undo")
     assert undone.status_code == 200
+    after_undo = client.get("/calendar/blocks").json()
+    assert not any(b["kind"] == "work_session" for b in after_undo)
 
 
 def test_reject_proposal(client):

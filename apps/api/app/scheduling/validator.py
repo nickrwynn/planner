@@ -74,6 +74,13 @@ def validate_schedule(problem: SchedulingProblem, result: SolveResult) -> dict:
                     idx = i
                     break
             if idx is None:
+                existing_outside = any(
+                    ensure_utc(existing.start) == ensure_utc(session.start)
+                    and ensure_utc(existing.end) == ensure_utc(session.end)
+                    for existing in problem.existing_sessions
+                )
+                if existing_outside or session.locked or session.completed:
+                    break
                 errors.append(f"Session '{session.title}' falls outside the horizon")
                 break
             if idx in sleep:

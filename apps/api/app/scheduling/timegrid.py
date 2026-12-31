@@ -83,13 +83,11 @@ def sleep_blocked_slots(problem: SchedulingProblem, slots: list[datetime]) -> se
         else:
             in_sleep = minutes_from_midnight >= sleep_start or minutes_from_midnight < sleep_end
         # Also treat a slot that overlaps the sleep window as blocked.
-        local_end = (slot_start + slot_delta).astimezone(tz)
-        end_minutes = local_end.hour * 60 + local_end.minute
-        if local_end.date() != local.date() and end_minutes == 0:
-            end_minutes = 24 * 60
         if not in_sleep:
-            probe = minutes_from_midnight
-            while probe < end_minutes:
+            probe_dt = local
+            slot_end_local = (slot_start + slot_delta).astimezone(tz)
+            while probe_dt < slot_end_local:
+                probe = probe_dt.hour * 60 + probe_dt.minute
                 if sleep_start < sleep_end:
                     if sleep_start <= probe < sleep_end:
                         in_sleep = True
@@ -98,7 +96,7 @@ def sleep_blocked_slots(problem: SchedulingProblem, slots: list[datetime]) -> se
                     if probe >= sleep_start or probe < sleep_end:
                         in_sleep = True
                         break
-                probe += 1
+                probe_dt += timedelta(minutes=1)
         if in_sleep:
             blocked.add(idx)
     return blocked
@@ -121,14 +119,69 @@ def interval_slot_indexes(
     return hits
 
 
+def contained_slot_indexes(
+    slots: list[datetime],
+    start: datetime,
+    end: datetime,
+    slot_minutes: int,
+) -> list[int]:
+    start_u = ensure_utc(start)
+    end_u = ensure_utc(end)
+    slot_delta = timedelta(minutes=slot_minutes)
+    hits: list[int] = []
+    for idx, slot_start in enumerate(slots):
+        slot_end = slot_start + slot_delta
+        if slot_start >= start_u and slot_end <= end_u:
+            hits.append(idx)
+    return hits
+
+
+def expand_recurrence(interval: Interval, horizon_start: datetime, horizon_end: datetime, rule: str | None) -> list[Interval]:
+    if not rule:
+        return [interval]
+    text = rule.upper()
+    start = ensure_utc(interval.start)
+    end = ensure_utc(interval.end)
+    duration = end - start
+    step = None
+    if "FREQ=DAILY" in text:
+        step = timedelta(days=1)
+    elif "FREQ=WEEKLY" in text:
+        step = timedelta(days=7)
+    if step is None:
+        return [interval]
+    out: list[Interval] = []
+    cursor = start
+    guard = 0
+    while cursor < ensure_utc(horizon_end) and guard < 400:
+        occ_end = cursor + duration
+        if occ_end > ensure_utc(horizon_start) and cursor < ensure_utc(horizon_end):
+            out.append(
+                Interval(
+                    start=cursor,
+                    end=occ_end,
+                    title=interval.title,
+                    block_id=interval.block_id,
+                    task_id=interval.task_id,
+                    locked=interval.locked,
+                    completed=interval.completed,
+                    kind=interval.kind,
+                    travel_minutes=interval.travel_minutes,
+                    setup_minutes=interval.setup_minutes,
+                    recovery_minutes=interval.recovery_minutes,
+                )
+            )
+        cursor += step
+        guard += 1
+    return out or [interval]
+
+
 def availability_allowed_slots(problem: SchedulingProblem, slots: list[datetime]) -> set[int] | None:
     if not problem.availability:
         return None
     allowed: set[int] = set()
     for window in problem.availability:
-        allowed.update(interval_slot_indexes(slots, window.start, window.end, problem.slot_minutes))
-        if window.kind == "availability" and getattr(window, "recurrence", None):
-            pass
+        allowed.update(contained_slot_indexes(slots, window.start, window.end, problem.slot_minutes))
     return allowed
 
 

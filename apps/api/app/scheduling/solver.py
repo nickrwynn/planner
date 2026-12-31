@@ -41,8 +41,9 @@ def _chunks_for(task: SchedulableTask, slot_minutes: int) -> list[int]:
             if left <= max_s:
                 take = left
             else:
-                take = min(max_s, left - min_s) if left - min_s >= min_s else left
-        chunks.append(ceil_slots(take, slot_minutes))
+                take = min(max_s, left - min_s) if left - min_s >= min_s else min(left, max_s)
+        take = min(take, max_s)
+        chunks.append(min(ceil_slots(take, slot_minutes), ceil_slots(max_s, slot_minutes)))
         left -= take
         if take <= 0:
             break
@@ -223,10 +224,33 @@ def solve(problem: SchedulingProblem) -> SolveResult:
 
     # Frozen sessions occupy intervals that new chunks cannot overlap — already in busy slots.
     # Dependencies
+    frozen_end_by_task: dict[str, datetime] = {}
+    for item in frozen:
+        if item.task_id:
+            prev = frozen_end_by_task.get(item.task_id)
+            end = ensure_utc(item.end)
+            if prev is None or end > prev:
+                frozen_end_by_task[item.task_id] = end
     for task in problem.tasks:
         for pred in task.depends_on:
             if pred in task_end_slot and task.task_id in task_start_slot:
                 model.Add(task_start_slot[task.task_id] >= task_end_slot[pred])
+            elif pred in frozen_end_by_task and task.task_id in task_start_slot:
+                pred_end = frozen_end_by_task[pred]
+                for idx, slot_start in enumerate(slots):
+                    if slot_start < pred_end:
+                        model.Add(task_start_slot[task.task_id] >= idx + 1)
+                        break
+            elif pred not in task_end_slot and pred not in frozen_end_by_task and task.task_id in task_start_slot:
+                return SolveResult(
+                    status="INFEASIBLE",
+                    explanation=[
+                        f"Predecessor {pred} is unfinished and unscheduled",
+                        "Hard constraints were not relaxed",
+                    ],
+                    weights=weights,
+                    feasibility=feasibility,
+                )
 
     # Objective
     obj_terms = []
@@ -311,7 +335,7 @@ def solve(problem: SchedulingProblem) -> SolveResult:
         )
 
     sessions: list[PlacedSession] = []
-    # Keep frozen/completed/locked sessions in the result.
+    # Keep frozen/completed/locked sessions in the result, including those outside the horizon.
     for item in frozen:
         sessions.append(
             PlacedSession(
