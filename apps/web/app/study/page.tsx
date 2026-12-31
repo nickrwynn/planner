@@ -34,6 +34,7 @@ export default function StudyPage() {
       {!loading && !error ? (
         <div className="card" data-testid="content-state" style={{ display: "grid", gap: 10 }}>
           <Link href="/study-lab">Open Study Lab</Link>
+          <Link href="/study/templates">Six-stage templates</Link>
           {courses.length === 0 ? (
             <EmptyState message="Add a course, then open StudyFlows from that path." />
           ) : (
