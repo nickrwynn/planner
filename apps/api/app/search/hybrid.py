@@ -7,7 +7,7 @@ from sqlalchemy.orm import Session
 
 from app.indexing.embeddings import EmbeddingsProvider
 from app.models.resource_chunk import ResourceChunk
-from app.search.keyword import chunk_text_keyword_clause
+from app.search.keyword import chunk_text_keyword_clause, chunk_text_keyword_or_clause
 
 
 def _page_key(ch: ResourceChunk) -> int:
@@ -73,6 +73,16 @@ def select_chunks_hybrid(
             .scalars()
             .all()
         )
+        if not chunks:
+            chunks = list(
+                db.execute(
+                    base_stmt.where(chunk_text_keyword_or_clause(query))
+                    .order_by(desc(ResourceChunk.updated_at), asc(ResourceChunk.chunk_index), asc(ResourceChunk.id))
+                    .limit(max(limit * 8, 40))
+                )
+                .scalars()
+                .all()
+            )
         # Soft demote very early front-matter-ish chunks when later matches exist.
         mid = [c for c in chunks if int(c.chunk_index) >= 8]
         early = [c for c in chunks if int(c.chunk_index) < 8]

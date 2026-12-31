@@ -167,6 +167,19 @@ jobs:
       - name: Build and start stack
         run: docker compose --env-file env.example up --build -d
 
+      - name: Wait for Postgres
+        run: |
+          for i in $(seq 1 60); do
+            if docker compose --env-file env.example exec -T postgres pg_isready -U planner >/dev/null; then
+              echo "postgres ready"
+              exit 0
+            fi
+            sleep 1
+          done
+          echo "postgres failed to become ready"
+          docker compose --env-file env.example logs --tail=200
+          exit 1
+
       - name: Run migrations + seed
         run: |
           docker compose --env-file env.example exec -T api alembic -c alembic.ini upgrade head
@@ -313,6 +326,19 @@ jobs:
 
       - name: Build and start production-equivalent bearer stack
         run: docker compose --env-file env.example up --build -d
+
+      - name: Wait for Postgres
+        run: |
+          for i in $(seq 1 60); do
+            if docker compose --env-file env.example exec -T postgres pg_isready -U planner >/dev/null; then
+              echo "postgres ready"
+              exit 0
+            fi
+            sleep 1
+          done
+          echo "postgres failed to become ready"
+          docker compose --env-file env.example logs --tail=200
+          exit 1
 
       - name: Run migrations without seeding claimable accounts
         run: docker compose --env-file env.example exec -T api alembic -c alembic.ini upgrade head

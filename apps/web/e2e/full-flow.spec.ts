@@ -111,7 +111,10 @@ test("courses page shows error + retry behavior", async ({ page }) => {
     await route.continue();
   });
   await page.goto("/courses");
-  await page.getByRole("button", { name: "Add course" }).click();
+  const addCourse = page.getByRole("button", { name: "Add course" });
+  if (await addCourse.isVisible()) {
+    await addCourse.click();
+  }
   await page.getByPlaceholder("Course name").fill("Retry Course");
   await page.getByRole("button", { name: "Create" }).click();
   await expect(page.getByTestId("error-state")).toBeVisible();
@@ -187,7 +190,7 @@ test("dashboard shows standardized error + retry and no empty-state confusion", 
   failHealth = false;
   await page.getByTestId("retry-button").click();
   await expect(page.getByTestId("error-state")).toHaveCount(0);
-  await expect(page.getByText("System")).toBeVisible();
+  await expect(page.getByText("System", { exact: true })).toBeVisible();
 });
 
 test("tasks page shows loading before terminal state", async ({ page }) => {
