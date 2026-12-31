@@ -111,9 +111,10 @@ def test_alternatives_intent_stays_draft_until_approve(client):
     assert payload["horizon_end"]
     approved = client.post(f"/calendar/proposals/{proposal_id}/approve")
     assert approved.status_code == 200
-    assert "Study programming" in {task["title"] for task in client.get("/tasks").json()}
+    tasks = {task["title"]: task["id"] for task in client.get("/tasks").json()}
+    assert "Study programming" in tasks
     blocks = client.get("/calendar/blocks").json()
-    assert any(b["kind"] == "work_session" for b in blocks)
+    assert any(b["kind"] == "work_session" and b["task_id"] == tasks["Study programming"] for b in blocks)
     assert any(b["title"] == "Saturday afternoon free" for b in blocks)
 
 

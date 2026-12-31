@@ -310,6 +310,22 @@ def _task_interval_from_legacy(task: Task) -> Interval | None:
     )
 
 
+def _regen_window(req: SolveRequest) -> tuple[datetime, datetime]:
+    start = ensure_utc(req.horizon_start)
+    end = ensure_utc(req.horizon_end)
+    if req.scope == "today":
+        end = min(end, start + timedelta(days=1))
+    elif req.scope == "week":
+        end = min(end, start + timedelta(days=7))
+    elif req.scope == "local":
+        end = min(end, start + timedelta(hours=12))
+    return start, end
+
+
+def _overlaps_window(start: datetime, end: datetime, window_start: datetime, window_end: datetime) -> bool:
+    return not (ensure_utc(end) <= window_start or ensure_utc(start) >= window_end)
+
+
 def build_problem_from_db(db: Session, *, user: User, req: SolveRequest) -> SchedulingProblem:
     state = get_or_create_state(db, user=user)
     tasks = list(db.execute(select(Task).where(Task.user_id == user.id)).scalars())
@@ -347,9 +363,12 @@ def build_problem_from_db(db: Session, *, user: User, req: SolveRequest) -> Sche
                     window_end = min(window_end, window_start + timedelta(days=7))
                 else:
                     window_end = min(window_end, window_start + timedelta(hours=12))
-                if start < window_start or start >= window_end:
+                end = ensure_utc(b.end_at)
+                # Match the solver: an unlocked session that overlaps the window is regenerated.
+                if end <= window_start or start >= window_end:
                     preserved_sessions.append(b)
         done_minutes = 0
+        preserved_ids = {str(b.id) for b in preserved_sessions}
         for b in preserved_sessions:
             interval = Interval(
                 start=ensure_utc(b.start_at),
@@ -367,6 +386,27 @@ def build_problem_from_db(db: Session, *, user: User, req: SolveRequest) -> Sche
                 interval, ensure_utc(b.start_at), cover_end, b.recurrence_rule, tz_name=state.timezone
             ):
                 done_minutes += int((occ.end - occ.start).total_seconds() // 60)
+        if req.scope in {"today", "week", "local"}:
+            window_start, window_end = _regen_window(req)
+            for b in blocks:
+                if b.kind != "work_session" or b.task_id != task.id or str(b.id) in preserved_ids:
+                    continue
+                if b.completed or b.locked or not b.recurrence_rule:
+                    continue
+                interval = Interval(
+                    start=ensure_utc(b.start_at),
+                    end=ensure_utc(b.end_at),
+                    title=b.title,
+                    block_id=str(b.id),
+                    task_id=str(b.task_id),
+                    kind=b.kind,
+                )
+                cover_end = max(ensure_utc(req.horizon_end), ensure_utc(b.end_at))
+                for occ in expand_recurrence(
+                    interval, ensure_utc(b.start_at), cover_end, b.recurrence_rule, tz_name=state.timezone
+                ):
+                    if not _overlaps_window(occ.start, occ.end, window_start, window_end):
+                        done_minutes += int((occ.end - occ.start).total_seconds() // 60)
         remaining = max(0, remaining - done_minutes)
         if remaining <= 0:
             covered_task_ids.append(str(task.id))
@@ -410,7 +450,26 @@ def build_problem_from_db(db: Session, *, user: User, req: SolveRequest) -> Sche
         if block.kind == "availability":
             availability.extend(targets)
         elif block.kind == "work_session":
-            existing_sessions.extend(targets)
+            sessions_for_block = targets
+            if (
+                block.recurrence_rule
+                and not block.locked
+                and not block.completed
+                and req.scope in {"today", "week", "local"}
+            ):
+                window_start, window_end = _regen_window(req)
+                if any(
+                    _overlaps_window(item.start, item.end, window_start, window_end) for item in sessions_for_block
+                ):
+                    # Approval keeps a row when any occurrence still carries its id.
+                    # Drop the id on frozen occurrences so the series is replaced, not duplicated.
+                    sessions_for_block = [
+                        item
+                        if _overlaps_window(item.start, item.end, window_start, window_end)
+                        else replace(item, block_id=None)
+                        for item in sessions_for_block
+                    ]
+            existing_sessions.extend(sessions_for_block)
         elif block.kind in {"event", "fixed_commitment", "sleep", "travel", "recovery", "flexible_commitment"} or block.locked:
             # Flexible commitments occupy time unless a later package makes them movable.
             fixed.extend(targets)
@@ -897,9 +956,11 @@ def _preserved_minutes_for_task(
                 window_end = min(window_end, window_start + timedelta(days=7))
             else:
                 window_end = min(window_end, window_start + timedelta(hours=12))
-            if start < window_start or start >= window_end:
+            end = ensure_utc(block.end_at)
+            if end <= window_start or start >= window_end:
                 preserved_sessions.append(block)
     done_minutes = 0
+    preserved_ids = {str(block.id) for block in preserved_sessions}
     for block in preserved_sessions:
         interval = Interval(
             start=ensure_utc(block.start_at),
@@ -916,6 +977,27 @@ def _preserved_minutes_for_task(
             interval, ensure_utc(block.start_at), cover_end, block.recurrence_rule, tz_name=timezone_name
         ):
             done_minutes += int((occ.end - occ.start).total_seconds() // 60)
+    if req.scope in {"today", "week", "local"}:
+        window_start, window_end = _regen_window(req)
+        for block in blocks:
+            if block.kind != "work_session" or block.task_id != task.id or str(block.id) in preserved_ids:
+                continue
+            if block.completed or block.locked or not block.recurrence_rule:
+                continue
+            interval = Interval(
+                start=ensure_utc(block.start_at),
+                end=ensure_utc(block.end_at),
+                title=block.title,
+                block_id=str(block.id),
+                task_id=str(block.task_id),
+                kind=block.kind,
+            )
+            cover_end = max(ensure_utc(req.horizon_end), ensure_utc(block.end_at))
+            for occ in expand_recurrence(
+                interval, ensure_utc(block.start_at), cover_end, block.recurrence_rule, tz_name=timezone_name
+            ):
+                if not _overlaps_window(occ.start, occ.end, window_start, window_end):
+                    done_minutes += int((occ.end - occ.start).total_seconds() // 60)
     return done_minutes
 
 
@@ -1254,6 +1336,20 @@ def build_problem_from_learning(
     live_learning_ids = {extra.task_id for extra in extras}
     preserved_minutes: dict[str, int] = {}
     learning_keys: dict[str, str] = {}
+    now = datetime.now(timezone.utc)
+    window_start = ensure_utc(req.horizon_start)
+    window_end = ensure_utc(req.horizon_end)
+    if req.scope == "today":
+        window_end = min(window_end, window_start + timedelta(days=1))
+    elif req.scope == "week":
+        window_end = min(window_end, window_start + timedelta(days=7))
+    elif req.scope == "local":
+        window_end = min(window_end, window_start + timedelta(hours=12))
+    review_ids = {
+        str(item["concept_id"])
+        for item in demand.get("items") or []
+        if item.get("kind") == "review" and item.get("concept_id")
+    }
     for block in list_blocks(db, user=user):
         if block.kind != "work_session" or not block.external_event_id:
             continue
@@ -1263,7 +1359,21 @@ def build_problem_from_learning(
         # A completed sitting does not cover the next StudyFlow stage.
         if block.completed:
             continue
-        minutes = int((ensure_utc(block.end_at) - ensure_utc(block.start_at)).total_seconds() // 60)
+        # A finished review does not cover the next time retention falls.
+        if block.external_event_id in review_ids and ensure_utc(block.end_at) <= now:
+            continue
+        start = ensure_utc(block.start_at)
+        end = ensure_utc(block.end_at)
+        stays_frozen = (
+            block.locked
+            or req.scope == "find_a_spot"
+            or end <= window_start
+            or start >= window_end
+        )
+        # Unlocked in-window sittings are regenerated, so they do not consume remaining demand.
+        if not stays_frozen:
+            continue
+        minutes = int((ensure_utc(block.end_at) - start).total_seconds() // 60)
         preserved_minutes[block.external_event_id] = preserved_minutes.get(block.external_event_id, 0) + minutes
     mapped_sessions = []
     for session in problem.existing_sessions:
@@ -1271,8 +1381,10 @@ def build_problem_from_learning(
         if not key:
             mapped_sessions.append(session)
             continue
-        # A covering task now owns this StudyFlow work; drop the earlier synthetic sitting.
-        if key not in live_learning_ids and not session.locked and not session.completed:
+        # Drop unlocked sittings whose learning demand is gone: a covering task,
+        # a finished run, or released review time. Keep completed and in-progress sittings.
+        in_progress = ensure_utc(session.start) <= now < ensure_utc(session.end)
+        if key not in live_learning_ids and not session.locked and not session.completed and not in_progress:
             continue
         mapped_sessions.append(replace(session, task_id=session.task_id or key))
     problem.existing_sessions = mapped_sessions

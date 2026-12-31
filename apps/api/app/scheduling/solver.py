@@ -79,7 +79,8 @@ def _frozen_sessions(problem: SchedulingProblem) -> list[Interval]:
             # Keep sessions that preservation already counted; drop only in-window leftovers.
             if session.task_id in set(problem.covered_task_ids):
                 start = ensure_utc(session.start)
-                if problem.scope == "find_a_spot" or start < window_start or start >= window_end:
+                end = ensure_utc(session.end)
+                if problem.scope == "find_a_spot" or end <= window_start or start >= window_end:
                     frozen.append(session)
                 continue
             # Sessions for tasks outside this problem stay on the calendar.
@@ -89,8 +90,9 @@ def _frozen_sessions(problem: SchedulingProblem) -> list[Interval]:
             frozen.append(session)
             continue
         start = ensure_utc(session.start)
-        # Sessions outside the regeneration window stay put.
-        if start < window_start or start >= window_end:
+        end = ensure_utc(session.end)
+        # Sessions that do not overlap the regeneration window stay put.
+        if end <= window_start or start >= window_end:
             frozen.append(session)
             continue
         if problem.scope == "find_a_spot" or (insert_ids and session.task_id not in insert_ids and problem.scope == "find_a_spot"):
