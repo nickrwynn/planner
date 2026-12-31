@@ -11,8 +11,8 @@
 Environment: local Cloud Agent VM, Python 3.12.3, `PYTHONPATH=.` from `apps/api`.
 
 ```text
-python3 -m pytest -q tests/test_ops_deploy.py tests/test_startup_config.py
-20 passed
+python3 -m pytest -q tests/test_ops_deploy.py
+9 passed
 ```
 
 ```text
@@ -42,7 +42,8 @@ All three syntax checks exited 0.
 | Current origin remains sslip.io | pass (T-OPS-014) |
 | TestFlight `mystudyflow.app` guard retained | pass (T-OPS-018) |
 | Web image bakes `API_INTERNAL_BASE_URL=http://api:8000` | pass (T-OPS-015) |
-| Redeploy reuses existing secrets | pass (T-OPS-016) |
+| Redeploy reuses existing secrets, including `INTEGRATIONS_SECRET` | pass (T-OPS-016) |
+| Same-SHA redeploy keeps the previous rollback target | pass (T-OPS-017) |
 | Rollback script keeps `.env` and health gate | pass (T-OPS-017) |
 | Existing API tests preserved | pass (154 passed) |
 

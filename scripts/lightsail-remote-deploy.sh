@@ -86,10 +86,12 @@ save_deploy_assets
 PG_PASSWORD=""
 JWT_SECRET=""
 CURSOR_KEY="${INIT_CURSOR_API_KEY:-}"
+INTEGRATIONS_SECRET=""
 
 if [ -f "$ENV_FILE" ]; then
   PG_PASSWORD="$(read_env_value POSTGRES_PASSWORD "$ENV_FILE")"
   JWT_SECRET="$(read_env_value AUTH_JWT_SECRET "$ENV_FILE")"
+  INTEGRATIONS_SECRET="$(read_env_value INTEGRATIONS_SECRET "$ENV_FILE")"
   if [ -z "$CURSOR_KEY" ]; then
     CURSOR_KEY="$(read_env_value CURSOR_API_KEY "$ENV_FILE")"
   fi
@@ -127,6 +129,7 @@ STORAGE_BACKEND=local
 AUTH_MODE=bearer
 AUTH_JWT_SECRET=${JWT_SECRET}
 AUTH_JWT_ALGORITHM=HS256
+INTEGRATIONS_SECRET=${INTEGRATIONS_SECRET}
 API_AUTH_MODE=bearer
 NEXT_PUBLIC_API_AUTH_MODE=bearer
 NEXT_PUBLIC_API_BASE_URL=/backend
@@ -171,9 +174,13 @@ if [ "$ready" -ne 1 ]; then
 fi
 
 NEW_SHA="$(git rev-parse HEAD)"
+CURRENT_GOOD=""
 if [ -f "$LAST_GOOD_FILE" ]; then
-  cp "$LAST_GOOD_FILE" "$PREV_SHA_FILE"
-elif [ -n "$START_SHA" ] && [ "$START_SHA" != "$NEW_SHA" ]; then
+  CURRENT_GOOD="$(tr -d '[:space:]' < "$LAST_GOOD_FILE")"
+fi
+if [ -n "$CURRENT_GOOD" ] && [ "$CURRENT_GOOD" != "$NEW_SHA" ]; then
+  printf '%s\n' "$CURRENT_GOOD" > "$PREV_SHA_FILE"
+elif [ -z "$CURRENT_GOOD" ] && [ -n "$START_SHA" ] && [ "$START_SHA" != "$NEW_SHA" ]; then
   printf '%s\n' "$START_SHA" > "$PREV_SHA_FILE"
 fi
 printf '%s\n' "$NEW_SHA" > "$LAST_GOOD_FILE"

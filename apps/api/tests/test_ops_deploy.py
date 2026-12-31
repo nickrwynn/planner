@@ -10,7 +10,10 @@ def _repo_root() -> Path:
     for parent in here.parents:
         if (parent / "docker-compose.yml").is_file() and (parent / "scripts").is_dir():
             return parent
-    pytest.skip("repository files are not mounted in the API container")
+    pytest.skip(
+        "repository files are not mounted in the API container",
+        allow_module_level=True,
+    )
 
 
 ROOT = _repo_root()
@@ -103,6 +106,8 @@ def test_redeploy_reuses_existing_secrets():
     assert "Reusing existing remote secrets" in deploy
     assert "read_env_value POSTGRES_PASSWORD" in deploy
     assert "read_env_value AUTH_JWT_SECRET" in deploy
+    assert "read_env_value INTEGRATIONS_SECRET" in deploy
+    assert "INTEGRATIONS_SECRET=${INTEGRATIONS_SECRET}" in deploy
     lightsail = _read("scripts/aws-lightsail-up.ps1")
     assert "INIT_JWT_SECRET=" in lightsail
     # Secrets travel in a restricted temp env file, not inside the deploy script body.
@@ -119,6 +124,7 @@ def test_rollback_keeps_existing_env_and_health_gate():
     assert "restore_deploy_assets" in rollback
     assert "LAST_GOOD_FILE" in deploy
     assert deploy.index("DEPLOY_OK") > deploy.index("LAST_GOOD_FILE")
+    assert '[ "$CURRENT_GOOD" != "$NEW_SHA" ]' in deploy
     assert "--renew-anon-volumes" in deploy
 
 
