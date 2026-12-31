@@ -5,7 +5,7 @@ import { ErrorState, LoadingState } from "../../../components/async-state";
 import { apiGet, toErrorMessage } from "../../../lib/api";
 
 type Stage = { key: string; label: string };
-type Template = { id: string; name: string; subject_family: string };
+type Template = { id: string; name: string; subject_family: string; is_default?: boolean; user_id?: string | null };
 type TemplateDetail = {
   name: string;
   stages: { key: string; label: string; methods: { method_id: string }[] }[];
@@ -26,7 +26,10 @@ export default function StudyTemplatesPage() {
         ]);
         setStages(stageRows);
         setTemplates(templateRows);
-        const general = templateRows.find((t) => t.subject_family === "general") || templateRows[0];
+        const general =
+          templateRows.find((t) => t.subject_family === "general" && t.is_default) ||
+          templateRows.find((t) => t.subject_family === "general" && !t.user_id) ||
+          templateRows[0];
         if (general) setDetail(await apiGet<TemplateDetail>(`/study-templates/${general.id}`));
       } catch (e) {
         setError(toErrorMessage(e));

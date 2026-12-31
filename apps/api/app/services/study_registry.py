@@ -556,9 +556,9 @@ def import_legacy_template(db: Session, *, user: User, steps: list[dict], name: 
     stages = {key: [] for key, _ in STAGES}
     for step in steps:
         action = str(step.get("action") or "")
-        method_id = LEGACY_ACTION_MAP.get(action)
-        if not method_id:
+        if not action:
             continue
+        method_id = LEGACY_ACTION_MAP.get(action, action)
         stage = "consolidation" if method_id in {"quiz", "flashcards", "hide_recall"} else "acquisition"
         if method_id == "sample_problem":
             stage = "application"

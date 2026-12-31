@@ -57,6 +57,25 @@ def test_legacy_import_preserves_custom_steps(client):
     assert "quiz" in methods
 
 
+def test_legacy_import_keeps_unmapped_custom_steps(client):
+    imported = client.post(
+        "/study-templates/import-legacy",
+        json={
+            "name": "Custom legacy",
+            "steps": [
+                {"action": "comment"},
+                {"action": "draw_diagram", "gate": True, "on_fail": "retry_step"},
+            ],
+        },
+    )
+    assert imported.status_code == 200
+    methods = [m for stage in imported.json()["stages"] for m in stage["methods"]]
+    custom = [m for m in methods if m["method_id"] == "draw_diagram"]
+    assert custom
+    assert custom[0]["config"]["legacy_action"] == "draw_diagram"
+    assert custom[0]["config"]["gate"] is True
+
+
 def test_invalid_stage_save_is_rejected(client):
     general = _general_template(client)
     detail = client.get(f"/study-templates/{general['id']}").json()

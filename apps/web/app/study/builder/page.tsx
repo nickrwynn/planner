@@ -1,10 +1,10 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ErrorState, LoadingState } from "../../../components/async-state";
-import { apiGet, apiPut, toErrorMessage } from "../../../lib/api";
+import { apiGet, apiPost, apiPut, toErrorMessage } from "../../../lib/api";
 
-type Method = { method_id: string; method_version?: number; enabled?: boolean };
+type Method = { method_id: string; method_version?: number; enabled?: boolean; uid?: string };
 type Stage = { key: string; label: string; methods: Method[] };
 type Template = {
   id: string;
@@ -25,22 +25,73 @@ function pickBuilderTemplate(templates: Template[]): Template | undefined {
   return generalDefault || templates[0];
 }
 
+function withMethodIds(detail: Detail): Detail {
+  return {
+    ...detail,
+    stages: detail.stages.map((stage) => ({
+      ...stage,
+      methods: stage.methods.map((method, idx) => ({
+        ...method,
+        uid: method.uid || `${stage.key}-${method.method_id}-${idx}-${Math.random().toString(36).slice(2, 8)}`,
+      })),
+    })),
+  };
+}
+
+async function importStoredLegacyTemplates(): Promise<void> {
+  if (typeof window === "undefined") return;
+  const keys: string[] = [];
+  for (let i = 0; i < localStorage.length; i += 1) {
+    const key = localStorage.key(i);
+    if (key?.startsWith("studyflow_template:")) keys.push(key);
+  }
+  for (const key of keys) {
+    const importedKey = `${key}:imported`;
+    if (localStorage.getItem(importedKey)) continue;
+    try {
+      const parsed = JSON.parse(localStorage.getItem(key) || "") as { steps?: { action?: string; gate?: boolean; on_fail?: string }[] };
+      const steps = (parsed.steps || []).filter((step) => step?.action);
+      if (!steps.length) {
+        localStorage.setItem(importedKey, "empty");
+        continue;
+      }
+      const courseId = key.slice("studyflow_template:".length);
+      const saved = await apiPost<{ id: string }>("/study-templates/import-legacy", {
+        name: `Imported ${courseId.slice(0, 8)}`,
+        steps,
+      });
+      localStorage.setItem(importedKey, saved.id);
+    } catch {
+      // Leave the stored template in place so a later visit can retry the import.
+    }
+  }
+}
+
 export default function StudyBuilderPage() {
   const [detail, setDetail] = useState<Detail | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const pendingFocus = useRef<string | null>(null);
 
   useEffect(() => {
     (async () => {
       try {
+        await importStoredLegacyTemplates();
         const templates = await apiGet<Template[]>("/study-templates");
         const chosen = pickBuilderTemplate(templates);
-        if (chosen) setDetail(await apiGet<Detail>(`/study-templates/${chosen.id}`));
+        if (chosen) setDetail(withMethodIds(await apiGet<Detail>(`/study-templates/${chosen.id}`)));
       } catch (e) {
         setError(toErrorMessage(e));
       }
     })();
   }, []);
+
+  useEffect(() => {
+    if (!pendingFocus.current) return;
+    const node = document.querySelector<HTMLButtonElement>(`[data-focus-id="${pendingFocus.current}"]`);
+    node?.focus();
+    pendingFocus.current = null;
+  }, [detail]);
 
   function move(stageKey: string, index: number, delta: number) {
     if (!detail || saving) return;
@@ -53,6 +104,8 @@ export default function StudyBuilderPage() {
       methods.splice(next, 0, item);
       return { ...stage, methods };
     });
+    const moved = detail.stages.find((stage) => stage.key === stageKey)?.methods[index];
+    if (moved?.uid) pendingFocus.current = `${moved.uid}-${delta < 0 ? "up" : "down"}`;
     setDetail({ ...detail, stages });
   }
 
@@ -62,7 +115,18 @@ export default function StudyBuilderPage() {
       ...detail,
       stages: detail.stages.map((stage) =>
         stage.key === stageKey
-          ? { ...stage, methods: [...stage.methods, { method_id: "quiz", method_version: 1, enabled: true }] }
+          ? {
+              ...stage,
+              methods: [
+                ...stage.methods,
+                {
+                  method_id: "quiz",
+                  method_version: 1,
+                  enabled: true,
+                  uid: `${stageKey}-quiz-${stage.methods.length}-${Math.random().toString(36).slice(2, 8)}`,
+                },
+              ],
+            }
           : stage
       ),
     });
@@ -76,13 +140,16 @@ export default function StudyBuilderPage() {
     try {
       const saved = await apiPut<Detail>(`/study-templates/${snapshot.id}`, {
         name: snapshot.name,
-        stages: snapshot.stages,
+        stages: snapshot.stages.map((stage) => ({
+          ...stage,
+          methods: stage.methods.map(({ uid: _uid, ...method }) => method),
+        })),
       });
       setDetail((current) => {
-        if (!current) return saved;
+        if (!current) return withMethodIds(saved);
         const unchanged =
           current.name === snapshot.name && JSON.stringify(current.stages) === JSON.stringify(snapshot.stages);
-        if (unchanged) return saved;
+        if (unchanged) return withMethodIds(saved);
         return { ...current, id: saved.id, version: saved.version };
       });
     } catch (e) {
@@ -106,10 +173,11 @@ export default function StudyBuilderPage() {
             <h2>{stage.label}</h2>
             <ul>
               {stage.methods.map((method, idx) => (
-                <li key={`${method.method_id}-${idx}`}>
+                <li key={method.uid || `${method.method_id}-${idx}`}>
                   {method.method_id}{" "}
                   <button
                     type="button"
+                    data-focus-id={`${method.uid}-up`}
                     onClick={() => move(stage.key, idx, -1)}
                     aria-label={`Move ${method.method_id} up`}
                     disabled={saving}
@@ -118,6 +186,7 @@ export default function StudyBuilderPage() {
                   </button>
                   <button
                     type="button"
+                    data-focus-id={`${method.uid}-down`}
                     onClick={() => move(stage.key, idx, 1)}
                     aria-label={`Move ${method.method_id} down`}
                     disabled={saving}
