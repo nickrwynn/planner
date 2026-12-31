@@ -98,8 +98,9 @@ def score_summary_rubric(*, source_text: str, student_text: str) -> dict:
         + RUBRIC_WEIGHTS["misconceptions"] * (1.0 - misconceptions)
         + RUBRIC_WEIGHTS["clarity"] * clarity
     )
-    if copied_source and raw_correctness >= 0.65:
+    if copied_source and (raw_correctness >= 0.65 or len(source) >= 6):
         # Token overlap rewards copies. Keep a detected copy below a paraphrased summary.
+        # Short sources can appear inside a real explanation, so those need high token precision.
         score = min(score, 0.45)
     if verbatim_penalty >= 0.15:
         feedback = "Too close to the source. Rewrite in your own words while keeping key concepts."

@@ -218,6 +218,7 @@ def test_padded_copy_still_gets_verbatim_penalty(client):
     ).json()
     assert stuffed["coverage"] >= 0.85
     assert stuffed["verbatim_penalty"] > 0
+    assert stuffed["score"] <= 0.45
     assert "own words" in stuffed["feedback"].lower()
 
 
