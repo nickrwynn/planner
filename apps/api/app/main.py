@@ -45,6 +45,9 @@ def _assert_production_safe_settings(settings: Settings) -> None:
     if not settings.rate_limit_enabled:
         errors.append("RATE_LIMIT_ENABLED must be true in production profile")
 
+    if str(settings.storage_backend or "local").strip().lower() == "s3":
+        errors.append("STORAGE_BACKEND=s3 is disabled in production until S3 retrieval and packaging are complete")
+
     if errors:
         raise RuntimeError("Invalid production configuration: " + "; ".join(errors))
 
