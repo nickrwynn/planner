@@ -5,7 +5,7 @@
 
 | Command | Result |
 | --- | --- |
-| `python3 -m pytest -q` | **409 passed** |
+| `python3 -m pytest -q` | **420 passed** |
 
 | ID | Evidence |
 | --- | --- |
