@@ -151,7 +151,7 @@ export default function Home() {
               </ul>
             ) : courses.length > 0 ? (
               <p style={{ margin: 0 }}>
-                Continue from <Link href="/learning-paths">{courses[0].name}</Link> or open Study.
+                Continue from <Link href="/paths">{courses[0].name}</Link> or open Study.
               </p>
             ) : (
               <EmptyState message="Add a learning path, then start a StudyFlow from a reading." />
