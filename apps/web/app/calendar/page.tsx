@@ -8,6 +8,7 @@ import { apiDelete, apiGet, apiPatch, apiPost, toErrorMessage } from "../../lib/
 import { isStudyflowTask, studyflowHrefFromTask } from "../../lib/studyflow-nav";
 import { parseProblemsText, problemsToText } from "../../lib/due-schedule";
 import type { Course, Notebook, PlannerLabel, Resource, ResourceChunk, Task } from "../../lib/types";
+import { CalendarAssistant } from "../../components/calendar-assistant";
 
 type PlannerKind = "event" | "todo" | "homework" | "reading" | "note" | "focus" | "studyflow";
 type Difficulty = "red" | "yellow" | "green";
@@ -908,6 +909,8 @@ export default function CalendarPage() {
           your own remembered types.
         </p>
       </div>
+
+      <CalendarAssistant onCommitted={refresh} />
 
       <div className="card" style={{ display: "flex", justifyContent: "space-between", gap: 12, alignItems: "center" }}>
         <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
