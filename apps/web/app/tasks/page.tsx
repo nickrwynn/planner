@@ -35,8 +35,10 @@ export default function TasksPage() {
   const [error, setError] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const refreshSeq = useRef(0);
+  const courseIdRef = useRef(courseId);
+  courseIdRef.current = courseId;
 
-  async function refresh(selected = courseId) {
+  async function refresh(selected = courseIdRef.current) {
     const requestId = ++refreshSeq.current;
     setError(null);
     setIsLoading(true);
@@ -70,10 +72,14 @@ export default function TasksPage() {
 
   async function onCreate(e: React.FormEvent) {
     e.preventDefault();
-    if (!courseId || courseId === ALL_TASKS || courseId === PERSONAL_TASKS) return;
+    if (!courseId || courseId === ALL_TASKS) return;
     setError(null);
     try {
-      await apiPost<Task>("/tasks", { course_id: courseId, title, task_type: taskType });
+      await apiPost<Task>("/tasks", {
+        course_id: courseId === PERSONAL_TASKS ? null : courseId,
+        title,
+        task_type: taskType,
+      });
       setTitle("");
       await refresh();
     } catch (e) {
@@ -163,7 +169,7 @@ export default function TasksPage() {
           <button
             type="submit"
             style={{ padding: "8px 12px" }}
-            disabled={!title || !courseId || courseId === ALL_TASKS || courseId === PERSONAL_TASKS}
+            disabled={!title || !courseId || courseId === ALL_TASKS}
           >
             Create
           </button>
