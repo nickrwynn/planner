@@ -35,3 +35,8 @@ opentelemetry-exporter-otlp==1.27.0
 # sentence-transformers==3.0.1
 # numpy==2.0.1
 
+# Deterministic calendar solver (WP-P1-CAL-01). Pin OR-Tools 9.9 so protobuf stays
+# compatible with opentelemetry-proto (protobuf<5).
+ortools==9.9.3963
+protobuf>=4.25.3,<5
+

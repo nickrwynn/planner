@@ -22,4 +22,12 @@ from app.models.integration_credential import IntegrationCredential  # noqa: E40
 from app.models.study_flow import StudyFlow, StudyFlowRun, StudyFlowStep  # noqa: E402,F401
 from app.models.planner_label import PlannerLabel  # noqa: E402,F401
 from app.models.learning_path import LearningPath  # noqa: E402,F401
+from app.models.calendar import (  # noqa: E402,F401
+    CalendarAuditEvent,
+    CalendarBlock,
+    CalendarState,
+    ScheduleProposal,
+    ScheduleSnapshot,
+    TaskDependency,
+)
 
