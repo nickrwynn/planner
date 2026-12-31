@@ -1,7 +1,8 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test } from "@playwright/test";
 
-const API = process.env.E2E_API_BASE_URL ?? "http://localhost:8000";
+const WEB = process.env.E2E_WEB_BASE_URL ?? "http://localhost:3000";
+const BROWSER_API = `${WEB.replace(/\/$/, "")}/backend`;
 
 test("dashboard has no critical accessibility violations", async ({ page }) => {
   await page.goto("/");
@@ -45,27 +46,27 @@ test("resource error surface keeps retry affordance", async ({ page }) => {
 });
 
 test("dashboard error state has no critical accessibility violations", async ({ page }) => {
-  await page.route(`${API}/health`, async (route) => {
+  await page.route(`${BROWSER_API}/health`, async (route) => {
     await route.fulfill({
       status: 500,
       contentType: "application/json",
       body: JSON.stringify({ detail: "forced health failure" }),
     });
   });
-  await page.route(`${API}/tasks?limit=100&offset=0`, async (route) => {
+  await page.route(`${BROWSER_API}/tasks?limit=100&offset=0`, async (route) => {
     await route.fulfill({ status: 200, contentType: "application/json", body: "[]" });
   });
-  await page.route(`${API}/resources?limit=100&offset=0`, async (route) => {
+  await page.route(`${BROWSER_API}/resources?limit=100&offset=0`, async (route) => {
     await route.fulfill({ status: 200, contentType: "application/json", body: "[]" });
   });
-  await page.route(`${API}/planner/next`, async (route) => {
+  await page.route(`${BROWSER_API}/planner/next`, async (route) => {
     await route.fulfill({
       status: 200,
       contentType: "application/json",
       body: JSON.stringify({ task: null, reasons: [] }),
     });
   });
-  await page.route(`${API}/planner/upcoming?limit=8`, async (route) => {
+  await page.route(`${BROWSER_API}/planner/upcoming?limit=8`, async (route) => {
     await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ tasks: [] }) });
   });
   await page.goto("/");

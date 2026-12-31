@@ -1,6 +1,8 @@
 import { expect, test } from "@playwright/test";
 
 const API = process.env.E2E_API_BASE_URL ?? "http://localhost:8000";
+const WEB = process.env.E2E_WEB_BASE_URL ?? "http://localhost:3000";
+const BROWSER_API = `${WEB.replace(/\/$/, "")}/backend`;
 
 test("upload pseudo-pdf and find it in search", async ({ request }) => {
   test.setTimeout(210_000);
@@ -88,7 +90,7 @@ startxref
 
 test("resource detail shows loading and stable states", async ({ page }) => {
   const resourceId = "11111111-1111-1111-1111-111111111111";
-  await page.route(`${API}/resources/${resourceId}`, async (route) => {
+  await page.route(`${BROWSER_API}/resources/${resourceId}`, async (route) => {
     await new Promise((resolve) => setTimeout(resolve, 400));
     await route.fulfill({
       status: 200,
@@ -105,14 +107,14 @@ test("resource detail shows loading and stable states", async ({ page }) => {
       }),
     });
   });
-  await page.route(`${API}/resources/${resourceId}/jobs`, async (route) => {
+  await page.route(`${BROWSER_API}/resources/${resourceId}/jobs`, async (route) => {
     await route.fulfill({
       status: 200,
       contentType: "application/json",
       body: "[]",
     });
   });
-  await page.route(`${API}/resources/${resourceId}/chunks`, async (route) => {
+  await page.route(`${BROWSER_API}/resources/${resourceId}/chunks`, async (route) => {
     await route.fulfill({
       status: 200,
       contentType: "application/json",

@@ -102,3 +102,11 @@ def chunk_text_keyword_clause(query: str) -> ColumnElement[bool]:
     if len(clauses) == 1:
         return clauses[0]
     return and_(*clauses)
+
+
+def chunk_text_keyword_or_clause(query: str) -> ColumnElement[bool]:
+    """Fallback OR match used when a strict AND keyword query returns no chunks."""
+    words = query_tokens(query, limit=8)
+    if not words:
+        return chunk_text_keyword_clause(query)
+    return or_(*[ResourceChunk.text.ilike(f"%{w}%") for w in words])

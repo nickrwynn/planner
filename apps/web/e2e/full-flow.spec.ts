@@ -1,6 +1,8 @@
 import { expect, test } from "@playwright/test";
 
 const API = process.env.E2E_API_BASE_URL ?? "http://localhost:8000";
+const WEB = process.env.E2E_WEB_BASE_URL ?? "http://localhost:3000";
+const BROWSER_API = `${WEB.replace(/\/$/, "")}/backend`;
 
 test("full flow: upload -> index -> search -> ai -> notes -> planner", async ({ request }) => {
   test.setTimeout(210_000);
@@ -97,7 +99,7 @@ test("full flow: upload -> index -> search -> ai -> notes -> planner", async ({ 
 
 test("courses page shows error + retry behavior", async ({ page }) => {
   let failCreate = true;
-  await page.route(`${API}/courses`, async (route) => {
+  await page.route(`${BROWSER_API}/courses`, async (route) => {
     if (route.request().method() === "POST" && failCreate) {
       await route.fulfill({
         status: 500,
@@ -109,7 +111,10 @@ test("courses page shows error + retry behavior", async ({ page }) => {
     await route.continue();
   });
   await page.goto("/courses");
-  await page.getByRole("button", { name: "Add course" }).click();
+  const addCourse = page.getByRole("button", { name: "Add course" });
+  if (await addCourse.isVisible()) {
+    await addCourse.click();
+  }
   await page.getByPlaceholder("Course name").fill("Retry Course");
   await page.getByRole("button", { name: "Create" }).click();
   await expect(page.getByTestId("error-state")).toBeVisible();
@@ -122,7 +127,7 @@ test("courses page shows error + retry behavior", async ({ page }) => {
 
 test("dashboard shows standardized error + retry and no empty-state confusion", async ({ page }) => {
   let failHealth = true;
-  await page.route(`${API}/health`, async (route) => {
+  await page.route(`${BROWSER_API}/health`, async (route) => {
     if (failHealth) {
       await new Promise((resolve) => setTimeout(resolve, 400));
       await route.fulfill({
@@ -139,35 +144,35 @@ test("dashboard shows standardized error + retry and no empty-state confusion", 
       body: JSON.stringify({ status: "ok", postgres: { ok: true }, redis: { ok: true } }),
     });
   });
-  await page.route(`${API}/courses`, async (route) => {
+  await page.route(`${BROWSER_API}/courses`, async (route) => {
     await route.fulfill({
       status: 200,
       contentType: "application/json",
       body: JSON.stringify([]),
     });
   });
-  await page.route(`${API}/tasks?limit=100&offset=0`, async (route) => {
+  await page.route(`${BROWSER_API}/tasks?limit=100&offset=0`, async (route) => {
     await route.fulfill({
       status: 200,
       contentType: "application/json",
       body: JSON.stringify([]),
     });
   });
-  await page.route(`${API}/resources?limit=100&offset=0`, async (route) => {
+  await page.route(`${BROWSER_API}/resources?limit=100&offset=0`, async (route) => {
     await route.fulfill({
       status: 200,
       contentType: "application/json",
       body: JSON.stringify([]),
     });
   });
-  await page.route(`${API}/planner/next`, async (route) => {
+  await page.route(`${BROWSER_API}/planner/next`, async (route) => {
     await route.fulfill({
       status: 200,
       contentType: "application/json",
       body: JSON.stringify({ task: null, reasons: [] }),
     });
   });
-  await page.route(`${API}/planner/upcoming?limit=8`, async (route) => {
+  await page.route(`${BROWSER_API}/planner/upcoming?limit=8`, async (route) => {
     await route.fulfill({
       status: 200,
       contentType: "application/json",
@@ -185,7 +190,7 @@ test("dashboard shows standardized error + retry and no empty-state confusion", 
   failHealth = false;
   await page.getByTestId("retry-button").click();
   await expect(page.getByTestId("error-state")).toHaveCount(0);
-  await expect(page.getByText("System")).toBeVisible();
+  await expect(page.getByText("System", { exact: true })).toBeVisible();
 });
 
 test("tasks page shows loading before terminal state", async ({ page }) => {
@@ -236,7 +241,7 @@ test("critical pages expose consistent state containers", async ({ page }) => {
 });
 
 test("courses first-load failure shows error without empty-state confusion", async ({ page }) => {
-  await page.route(`${API}/courses`, async (route) => {
+  await page.route(`${BROWSER_API}/courses`, async (route) => {
     await route.fulfill({
       status: 500,
       contentType: "application/json",
@@ -249,7 +254,7 @@ test("courses first-load failure shows error without empty-state confusion", asy
 });
 
 test("study lab failure shows error without empty-state overlap", async ({ page }) => {
-  await page.route(`${API}/courses`, async (route) => {
+  await page.route(`${BROWSER_API}/courses`, async (route) => {
     await route.fulfill({
       status: 500,
       contentType: "application/json",
