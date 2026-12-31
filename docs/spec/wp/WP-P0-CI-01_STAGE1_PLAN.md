@@ -103,7 +103,7 @@ Explicitly set:
 - no `NEXT_PUBLIC_API_BEARER_TOKEN`, `API_BEARER_TOKEN`, or dev user-id fallbacks
 - no live Canvas, Google, or Cursor credentials
 
-Build the web image with the bearer/`/backend` public args **and** build-time `API_INTERNAL_BASE_URL=http://api:8000`. Pass that value as a Docker build arg and Compose build arg. Do not rely on runtime Compose environment to retarget the production rewrite. After build, confirm `.next/routes-manifest.json` contains `http://api:8000` and does not contain `http://localhost:8000` for `/backend`. Then wait for `/backend/health` through the web origin and for web readiness. Clean up on failure. Do not seed `dev@example.com` or any passwordless claimable account.
+Build the web image with the bearer/`/backend` public args **and** build-time `API_INTERNAL_BASE_URL=http://api:8000`. Pass that value as a Docker build arg and Compose build arg. Do not rely on runtime Compose environment to retarget the production rewrite. After build, parse `.next/routes-manifest.json` as JSON and inspect the `rewrites` object (`beforeFiles`, `afterFiles`, and `fallback`). Require the rule whose `source` is `/backend/:path*` to have `destination` `http://api:8000/:path*`, and require that no rewrite destination for that source is `http://localhost:8000/:path*`. Do not use a file-wide substring search: the same manifest stores the CSP header, and `next.config.mjs` already lists both `http://localhost:8000` and `http://api:8000` in `connect-src`. Then wait for `/backend/health` through the web origin and for web readiness. Clean up on failure. Do not seed `dev@example.com` or any passwordless claimable account.
 
 `next.config.mjs` itself need not change if the build-time env is present. Middleware rewrites are out of scope. Runtime-only Compose env wiring is not an accepted fix for the prod bearer image.
 
@@ -143,7 +143,7 @@ Retarget browser mocks to `/backend`. After repair, the existing error/retry tes
 | T-CI-011 | regression | reliability subset | same files |
 | T-CI-012 | regression | migrations, postgres, worker, web_lint | pass |
 | T-CI-013 | positive | Playwright install on pinned runner | succeeds |
-| T-CI-016 | positive | prod web image `/backend` rewrite | routes-manifest destination is `http://api:8000`; `/backend/health` succeeds |
+| T-CI-016 | positive | prod web image `/backend` rewrite | parsed `rewrites` entry for `/backend/:path*` has destination `http://api:8000/:path*`; `/backend/health` succeeds |
 | T-CI-015 | positive | suite discovery counts | nonzero and equal to expected |
 | T-E2E-DEV-001 | regression | existing specs in matched dev mode | execute; assertions preserved |
 | T-E2E-DEV-002 | positive | error/retry mocks on `/backend` | mocked response observed |
@@ -190,7 +190,7 @@ Stage 2 starts only after this R2 plan is cleared.
 3. Runner/Playwright pair is demonstrated.
 4. Installs use the lockfile.
 5. Dev e2e passes with effective `/backend` mocks.
-6. Bearer e2e uses a production-equivalent stack and real UI auth, including a build-time `/backend` rewrite to `http://api:8000`.
+6. Bearer e2e uses a production-equivalent stack and real UI auth, including a build-time `/backend` rewrite whose parsed routes-manifest destination is `http://api:8000/:path*`.
 7. Registration, login, protected access, unauthorized rejection, and cross-user isolation are tested.
 8. No live production credentials.
 9. Required jobs fail when tests fail, including the disposable negative control.
