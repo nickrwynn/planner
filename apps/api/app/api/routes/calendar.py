@@ -7,12 +7,14 @@ from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_user, get_db_from_request
 from app.schemas.calendar import (
+    AlternativesRequest,
     CalendarBlockCreate,
     CalendarBlockRead,
     CalendarBlockUpdate,
     CalendarStateRead,
     CalendarStateUpdate,
     DependencyCreate,
+    IntentRequest,
     ProposalAction,
     RestoreRequest,
     SolveRequest,
@@ -139,6 +141,39 @@ def solve_calendar(
         "validation": proposal.validation_json,
         "explanation": proposal.explanation_json,
     }
+
+
+@router.post("/intent")
+def parse_calendar_intent(
+    payload: IntentRequest,
+    db: Session = Depends(get_db_from_request),
+    user=Depends(get_current_user),
+):
+    state = calendar_service.get_or_create_state(db, user=user)
+    tz = payload.timezone or state.timezone
+    from app.scheduling.intent import suggest_intent
+
+    return suggest_intent(payload.text, tz_name=tz)
+
+
+@router.post("/alternatives")
+def calendar_alternatives(
+    payload: AlternativesRequest,
+    db: Session = Depends(get_db_from_request),
+    user=Depends(get_current_user),
+):
+    return calendar_service.alternatives_for_user(db, user=user, req=payload)
+
+
+@router.post("/reschedule")
+def calendar_reschedule(
+    payload: AlternativesRequest,
+    db: Session = Depends(get_db_from_request),
+    user=Depends(get_current_user),
+):
+    if payload.scope not in {"find_a_spot", "local", "today", "week", "everything"}:
+        raise HTTPException(status_code=400, detail="invalid reschedule scope")
+    return calendar_service.alternatives_for_user(db, user=user, req=payload)
 
 
 @router.post("/feasibility")

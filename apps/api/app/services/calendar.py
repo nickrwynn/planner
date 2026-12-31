@@ -17,12 +17,20 @@ from app.models.calendar import (
 )
 from app.models.task import Task
 from app.models.user import User
+from app.scheduling.alternatives import generate_alternatives
 from app.scheduling.feasibility import workload_feasibility
+from app.scheduling.intent import parse_intent, suggest_intent
 from app.scheduling.solver import solve
 from app.scheduling.timegrid import ensure_utc, expand_recurrence
 from app.scheduling.types import Interval, SchedulableTask, SchedulingProblem, SolveResult
 from app.scheduling.validator import validate_schedule
-from app.schemas.calendar import CalendarBlockCreate, CalendarBlockUpdate, CalendarStateUpdate, SolveRequest
+from app.schemas.calendar import (
+    AlternativesRequest,
+    CalendarBlockCreate,
+    CalendarBlockUpdate,
+    CalendarStateUpdate,
+    SolveRequest,
+)
 
 
 ALLOWED_KINDS = {
@@ -697,3 +705,104 @@ def get_snapshot_for_user(db: Session, *, user: User, snapshot_id: UUID) -> Sche
 def feasibility_for_user(db: Session, *, user: User, req: SolveRequest) -> dict:
     problem = build_problem_from_db(db, user=user, req=req)
     return workload_feasibility(problem)
+
+
+def apply_intent_side_effects(db: Session, *, user: User, text: str) -> dict:
+    state = get_or_create_state(db, user=user)
+    parsed = parse_intent(text, tz_name=state.timezone)
+    created_tasks = []
+    created_events = []
+    for item in parsed.tasks:
+        remaining = int(item.get("remaining_minutes") or 60)
+        recurrence = item.get("recurrence") or {}
+        count = int(recurrence.get("count") or 1)
+        for idx in range(count):
+            title = item["title"] if count == 1 else f"{item['title']} {idx + 1}"
+            due = item.get("due_at")
+            task = Task(
+                user_id=user.id,
+                title=title,
+                task_type=item.get("task_type") or "other",
+                estimated_minutes=remaining if count == 1 else remaining,
+                due_at=datetime.fromisoformat(due) if due else None,
+                logistics_json={"splittable": item.get("splittable", True), "from_intent": True},
+            )
+            db.add(task)
+            db.commit()
+            db.refresh(task)
+            created_tasks.append(str(task.id))
+    for event in parsed.events:
+        block = CalendarBlock(
+            user_id=user.id,
+            kind="event",
+            title=event["title"],
+            start_at=datetime.fromisoformat(event["start_at"]),
+            end_at=datetime.fromisoformat(event["end_at"]),
+            locked=bool(event.get("locked", True)),
+            timezone=state.timezone,
+            source="intent",
+        )
+        db.add(block)
+        db.commit()
+        db.refresh(block)
+        created_events.append(str(block.id))
+    for constraint in parsed.constraints:
+        if constraint.get("type") == "min_sleep_minutes":
+            state.min_sleep_minutes = int(constraint["value"])
+            db.add(state)
+            db.commit()
+        if constraint.get("type") == "keep_free" and constraint.get("weekday") == "saturday":
+            # Next Saturday afternoon 12:00-17:00 local approximated in UTC via state tz.
+            from zoneinfo import ZoneInfo
+
+            tz = ZoneInfo(state.timezone)
+            now_local = datetime.now(timezone.utc).astimezone(tz)
+            days = (5 - now_local.weekday()) % 7
+            saturday = (now_local + timedelta(days=days)).replace(hour=12, minute=0, second=0, microsecond=0)
+            db.add(
+                CalendarBlock(
+                    user_id=user.id,
+                    kind="fixed_commitment",
+                    title="Saturday afternoon free",
+                    start_at=saturday.astimezone(timezone.utc),
+                    end_at=(saturday + timedelta(hours=5)).astimezone(timezone.utc),
+                    locked=True,
+                    timezone=state.timezone,
+                    source="intent",
+                )
+            )
+            db.commit()
+    if created_tasks or created_events or parsed.constraints:
+        bump_version(db, user=user, reason="apply_intent")
+    suggestion = suggest_intent(text, tz_name=state.timezone)
+    suggestion["created_task_ids"] = created_tasks
+    suggestion["created_event_ids"] = created_events
+    return suggestion
+
+
+def alternatives_for_user(db: Session, *, user: User, req: AlternativesRequest) -> dict:
+    if req.text:
+        apply_intent_side_effects(db, user=user, text=req.text)
+    problem = build_problem_from_db(db, user=user, req=req)
+    generated = generate_alternatives(problem, req.profiles)
+    state = get_or_create_state(db, user=user)
+    stored = []
+    for alt in generated["alternatives"]:
+        proposal = ScheduleProposal(
+            user_id=user.id,
+            calendar_version=state.calendar_version,
+            status="draft",
+            profile=alt["profile"],
+            scope=req.scope,
+            solver_status=alt["status"],
+            payload_json=alt,
+            validation_json=alt.get("validation"),
+            explanation_json={"explanation": alt.get("explanation"), "message": generated.get("message")},
+        )
+        db.add(proposal)
+        db.commit()
+        db.refresh(proposal)
+        stored.append({"id": str(proposal.id), **alt, "calendar_version": state.calendar_version, "status": "draft"})
+    generated["alternatives"] = stored
+    generated["calendar_version"] = state.calendar_version
+    return generated
