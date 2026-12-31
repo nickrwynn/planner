@@ -43,6 +43,7 @@ const api = await import(pathToFileURL(new URL("../lib/api.ts", import.meta.url)
 
 function resetSession() {
   store.clear();
+  auth.clearAuthSession();
 }
 
 function jsonResponse(status, body) {
@@ -74,9 +75,12 @@ await test("T-AUTH-01-001 valid /auth/me authenticates and stores user", async (
 
 await test("T-AUTH-01-002 expired token clears session", async () => {
   auth.setAuthSession("expired-token", { id: "u1", email: "a@test.dev" });
-  const result = await session.checkStoredSession(async () =>
-    jsonResponse(401, { detail: "Invalid bearer token" }),
-  );
+  const result = await session.checkStoredSession(async (url) => {
+    if (String(url).endsWith("/auth/refresh")) {
+      return jsonResponse(401, { detail: "Invalid refresh token" });
+    }
+    return jsonResponse(401, { detail: "Invalid bearer token" });
+  });
   assert.equal(result.status, "invalid");
   assert.equal(auth.getStoredAccessToken(), null);
   assert.equal(session.consumeSessionInvalidated(), true);
@@ -92,8 +96,9 @@ await test("T-AUTH-01-003 invalid token clears session", async () => {
 });
 
 await test("T-AUTH-01-004 missing token is signed out", async () => {
-  const result = await session.checkStoredSession(async () => {
-    throw new Error("fetch should not run without a token");
+  const result = await session.checkStoredSession(async (url) => {
+    assert.equal(String(url), "http://localhost:3000/backend/auth/refresh");
+    return jsonResponse(401, { detail: "Invalid refresh token" });
   });
   assert.equal(result.status, "missing");
 });
@@ -164,8 +169,11 @@ await test("T-AUTH-01-012b stale boot 401 does not clear a newer login", async (
   const pending = new Promise((resolve) => {
     release = resolve;
   });
-  const check = session.checkStoredSession(async (_url, init) => {
+  const check = session.checkStoredSession(async (url, init) => {
     await pending;
+    if (String(url).endsWith("/auth/refresh")) {
+      return jsonResponse(401, { detail: "Invalid refresh token" });
+    }
     const header = init?.headers?.Authorization;
     if (header === "Bearer new-token") {
       return jsonResponse(200, { id: "u1", email: "a@test.dev", name: "A" });
@@ -191,13 +199,18 @@ await test("T-AUTH-01-012c tokenless 401 does not clear a later login", async ()
 await test("remote clear still marks the session invalidated", async () => {
   auth.setAuthSession("old-token", { id: "u1", email: "a@test.dev" });
   const request = session.captureSessionRequestContext();
-  // Another tab can remove the token without bumping this tab's generation.
-  localStorage.removeItem("aos_access_token");
-  localStorage.removeItem("aos_auth_user");
+  auth.clearAuthSession();
   session.consumeSessionInvalidated();
   const cleared = session.handleUnauthorizedResponse(401, "Invalid bearer token", request);
   assert.equal(cleared, false);
   assert.equal(session.consumeSessionInvalidated(), true);
+});
+
+await test("T-AUTH-03-006 access tokens are not persisted in localStorage", async () => {
+  auth.setAuthSession("memory-token", { id: "u1", email: "a@test.dev" });
+  assert.equal(auth.getStoredAccessToken(), "memory-token");
+  assert.equal(localStorage.getItem("aos_access_token"), null);
+  assert.equal(localStorage.getItem("aos_session_present"), "1");
 });
 
 await test("StudyFlows session 401 clears current session", async () => {

@@ -4,7 +4,8 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
 import { apiGet } from "../lib/api";
-import { clearAuthSession, getStoredAuthUser, isBearerAuthMode, type AuthUser } from "../lib/auth";
+import { getStoredAuthUser, isBearerAuthMode, type AuthUser } from "../lib/auth";
+import { logoutSession } from "../lib/session";
 
 const TABS = [
   { href: "/", label: "Today" },
@@ -77,8 +78,9 @@ export function AppNav() {
   }
 
   function logout() {
-    clearAuthSession();
-    router.replace("/login");
+    void logoutSession().finally(() => {
+      router.replace("/login");
+    });
   }
 
   return (

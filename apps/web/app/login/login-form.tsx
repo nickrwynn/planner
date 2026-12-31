@@ -22,6 +22,7 @@ function apiBase(): string {
 async function postAuth(path: string, body: Record<string, string>): Promise<AuthResponse> {
   const res = await fetch(`${apiBase()}${path}`, {
     method: "POST",
+    credentials: "include",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body),
   });

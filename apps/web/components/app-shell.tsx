@@ -3,7 +3,13 @@
 import { usePathname } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 import LoginForm from "../app/login/login-form";
-import { AUTH_TOKEN_KEY, AUTH_USER_KEY, getStoredAccessToken, isBearerAuthMode } from "../lib/auth";
+import {
+  AUTH_SESSION_MARKER_KEY,
+  AUTH_USER_KEY,
+  getStoredAccessToken,
+  hasRefreshSessionMarker,
+  isBearerAuthMode,
+} from "../lib/auth";
 import {
   checkStoredSession,
   consumeSessionInvalidated,
@@ -17,7 +23,7 @@ import { InputModeProvider } from "./pen-keyboard-bridge";
 type SessionGate = "boot" | "login" | "ready" | "unavailable";
 
 function isAuthStorageKey(key: string | null): boolean {
-  return key == null || key === AUTH_TOKEN_KEY || key === AUTH_USER_KEY;
+  return key == null || key === AUTH_SESSION_MARKER_KEY || key === AUTH_USER_KEY;
 }
 
 export function AppShell({ children }: { children: React.ReactNode }) {
@@ -44,7 +50,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       return;
     }
     const token = getStoredAccessToken();
-    if (!token) {
+    if (!token && !hasRefreshSessionMarker() && gateRef.current !== "boot") {
       const wasSignedIn = gateRef.current === "ready";
       validatedTokenRef.current = null;
       validatedUserIdRef.current = null;

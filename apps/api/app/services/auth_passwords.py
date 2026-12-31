@@ -36,7 +36,7 @@ def mint_access_token(*, user_id: str, settings: Settings) -> str:
     if not secret:
         raise RuntimeError("AUTH_JWT_SECRET is not configured")
     now = datetime.now(UTC)
-    ttl_hours = max(1, int(getattr(settings, "auth_jwt_ttl_hours", None) or 720))
+    ttl_hours = max(1, int(getattr(settings, "auth_jwt_ttl_hours", None) or 1))
     claims: dict = {
         "sub": str(user_id),
         "purpose": "access",
