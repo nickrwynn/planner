@@ -1,7 +1,7 @@
 # WP-P0-AI-01 Stage 3 evidence
 
 **Candidate branch:** `cursor/wp-p0-ai-01-e16f`  
-**Baseline:** `d16d22550911ea2f58f08a647f1124c7ab3f58ac`  
+**Baseline:** `3d6af0e7ea82c21d6e549b3c2231167dfe017f07`  
 **Environment:** local API unit tests, Python 3.12, SQLite, no live Cursor key  
 **Gate 0C:** not declared
 
@@ -9,8 +9,8 @@
 
 | Command | Result |
 | --- | --- |
-| `python3 -m pytest -q` from `apps/api` | **161 passed** |
-| `python3 -m pytest -q tests/test_ai_isolation.py tests/test_ai_budgets.py tests/test_ai_eval_harness.py tests/test_ai_citations.py` | included in the 161 |
+| `python3 -m pytest -q` from `apps/api` | **168 passed** |
+| `python3 -m pytest -q tests/test_ai_isolation.py tests/test_ai_budgets.py tests/test_ai_eval_harness.py tests/test_ai_citations.py` | included in the 168 |
 
 Unexecuted: live Cursor isolation against a real agent process; production deploy; GitHub Actions on this SHA (recorded after CI reports). Do not treat those as passed.
 
@@ -33,4 +33,4 @@ Placeholder config only. Owner numbers remain TODO in `OWNER_DECISIONS.md`.
 
 ## CI
 
-Pending PR checks. Merge is blocked until WP-P0-CI-01 is on `main` and this PR's required checks pass.
+Pending PR checks on the rebased candidate. The CI pin matches the 168 collected API tests.
