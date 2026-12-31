@@ -148,6 +148,23 @@ def test_successful_outcome_wins_over_failed_event_type(client):
     assert state["stability_hours"] > 24
 
 
+def test_failed_assessment_without_outcome_reduces_mastery(client):
+    concept = client.post("/learning/graph/nodes", json={"node_type": "concept", "title": "Failed quiz"}).json()
+    client.post(
+        "/learning/events",
+        json={"concept_id": concept["id"], "event_type": "assessment_passed", "outcome": "passed"},
+    )
+    before = client.get(f"/learning/state/{concept['id']}").json()
+    client.post(
+        "/learning/events",
+        json={"concept_id": concept["id"], "event_type": "assessment_failed"},
+    )
+    after = client.get(f"/learning/state/{concept['id']}").json()
+    assert after["mastery"] < before["mastery"]
+    assert "1 failures" in after["explanation"]
+    assert after["stability_hours"] < before["stability_hours"]
+
+
 def test_failed_success_event_does_not_refresh_retention(client):
     concept = client.post("/learning/graph/nodes", json={"node_type": "concept", "title": "Limits"}).json()
     client.post(

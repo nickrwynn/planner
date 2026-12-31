@@ -27,12 +27,14 @@ def estimate_mastery(events: list[dict[str, Any]]) -> dict[str, Any]:
         outcome = str(event.get("outcome") or "").lower()
         etype = str(event.get("event_type") or "")
         assistance = str(event.get("assistance_level") or "").lower()
-        if outcome in NON_COMPETENCE_OUTCOMES or etype in {"activity_skipped", "activity_abandoned"}:
+        success_outcome = outcome in {"passed", "success", "completed_independent"}
+        failed_event = outcome == "failed" or (etype == "assessment_failed" and not success_outcome)
+        if outcome in NON_COMPETENCE_OUTCOMES or etype in {"activity_skipped", "activity_abandoned"} or failed_event:
             ignored += 1
-            if outcome == "failed":
+            if failed_event:
                 failed += 1
             continue
-        success = outcome in {"passed", "success", "completed_independent"} or etype in {
+        success = success_outcome or etype in {
             "assessment_passed",
             "concept_demonstrated",
         }
