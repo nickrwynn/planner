@@ -8,12 +8,16 @@
 
 ```text
 python3 -m pytest -q
-176 passed
+188 passed
 ```
 
 New/updated coverage:
 - spoofed `X-User-Id` cannot mint a separate rate-limit bucket
 - Redis errors fail closed on `/auth/login`
+- forwarded client IP uses the proxy-appended hop, not a caller-prepended value
+- audience-bearing session tokens keep per-user buckets
+- expire failures do not deny under-limit requests
+- production overlay keeps the API unpublished and binds web to localhost
 - bearer client no longer reads shared env tokens
 - Capacitor origin remains sslip.io with cleartext disabled and `allowNavigation` pinned
 

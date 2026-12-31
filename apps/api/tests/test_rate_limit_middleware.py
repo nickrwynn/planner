@@ -99,6 +99,14 @@ def test_auth_limit_uses_forwarded_client_ip_behind_proxy():
     assert client.post("/auth/login", headers={"X-Forwarded-For": "203.0.113.10"}).status_code == 200
     assert client.post("/auth/login", headers={"X-Forwarded-For": "203.0.113.10"}).status_code == 429
     assert client.post("/auth/login", headers={"X-Forwarded-For": "203.0.113.11"}).status_code == 200
+    # A prepended spoof hop must not mint a new bucket when the proxy-appended client stays the same.
+    assert (
+        client.post(
+            "/auth/login",
+            headers={"X-Forwarded-For": "198.51.100.9, 203.0.113.10"},
+        ).status_code
+        == 429
+    )
 
 
 def test_auth_limit_ignores_rotating_unvalidated_bearer_tokens():
@@ -115,6 +123,66 @@ def test_auth_limit_ignores_rotating_unvalidated_bearer_tokens():
     assert client.post("/auth/login", headers={"Authorization": "Bearer one"}).status_code == 200
     assert client.post("/auth/login", headers={"Authorization": "Bearer two"}).status_code == 200
     assert client.post("/auth/login", headers={"Authorization": "Bearer three"}).status_code == 429
+
+
+def test_rate_limit_keeps_user_identity_when_audience_is_configured(monkeypatch):
+    import jwt
+    from app.core.config import get_settings
+
+    monkeypatch.setenv("AUTH_JWT_SECRET", "jwt-secret-aaaaaaaaaaaaaaaaaaaaaaaa")
+    monkeypatch.setenv("AUTH_JWT_AUDIENCE", "studyflows")
+    get_settings.cache_clear()
+    shared_redis = fakeredis.FakeStrictRedis(decode_responses=False)
+    app = _build_test_app(shared_redis, max_requests=1)
+    client = TestClient(app)
+    token_a = jwt.encode(
+        {"sub": "user-a", "exp": 4102444800, "iat": 1700000000, "aud": "studyflows"},
+        "jwt-secret-aaaaaaaaaaaaaaaaaaaaaaaa",
+        algorithm="HS256",
+    )
+    token_b = jwt.encode(
+        {"sub": "user-b", "exp": 4102444800, "iat": 1700000000, "aud": "studyflows"},
+        "jwt-secret-aaaaaaaaaaaaaaaaaaaaaaaa",
+        algorithm="HS256",
+    )
+    assert client.get("/ping", headers={"Authorization": f"Bearer {token_a}"}).status_code == 200
+    assert client.get("/ping", headers={"Authorization": f"Bearer {token_a}"}).status_code == 429
+    assert client.get("/ping", headers={"Authorization": f"Bearer {token_b}"}).status_code == 200
+    get_settings.cache_clear()
+
+
+def test_expire_failure_does_not_deny_under_limit_requests():
+    class _ExpireBrokenRedis:
+        def __init__(self):
+            self.counts = {}
+
+        def incr(self, key):
+            self.counts[key] = self.counts.get(key, 0) + 1
+            return self.counts[key]
+
+        def ttl(self, key):
+            return -1
+
+        def expire(self, key, ttl):
+            raise RuntimeError("expire failed")
+
+    app = FastAPI()
+    limiter = RedisRateLimiter(
+        redis=_ExpireBrokenRedis(),
+        window_seconds=60,
+        max_requests=2,
+        auth_max_requests=2,
+    )
+    app.middleware("http")(make_rate_limit_middleware(limiter))
+
+    @app.post("/auth/login")
+    def login():
+        return {"ok": True}
+
+    client = TestClient(app)
+    assert client.post("/auth/login").status_code == 200
+    assert client.post("/auth/login").status_code == 200
+    assert client.post("/auth/login").status_code == 429
 
 
 def test_rate_limit_skips_health_checks():

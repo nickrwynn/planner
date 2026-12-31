@@ -40,6 +40,8 @@ def test_prod_overlay_hides_database_and_redis_ports():
     assert "redis:" in overlay
     assert "ports: !reset []" in overlay
     assert "volumes: !reset []" in overlay
+    assert "api:" in overlay
+    assert "127.0.0.1:${WEB_PORT}:3000" in overlay
     hba = _read("infra/postgres/pg_hba.prod.conf")
     for line in hba.splitlines():
         stripped = line.strip()

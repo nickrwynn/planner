@@ -43,13 +43,17 @@ class RedisRateLimiter:
 
     def _client_ip(self, request: Request) -> str:
         peer = request.client.host if request.client else "unknown"
-        if self._is_trusted_proxy(peer):
-            forwarded = (request.headers.get("x-forwarded-for") or "").split(",")[0].strip()
-            if forwarded:
-                return forwarded
-            real_ip = (request.headers.get("x-real-ip") or "").strip()
-            if real_ip:
-                return real_ip
+        if not self._is_trusted_proxy(peer):
+            return peer
+        hops = [part.strip() for part in (request.headers.get("x-forwarded-for") or "").split(",") if part.strip()]
+        for hop in reversed(hops):
+            if not self._is_trusted_proxy(hop):
+                return hop
+        if hops:
+            return hops[-1]
+        real_ip = (request.headers.get("x-real-ip") or "").strip()
+        if real_ip:
+            return real_ip
         return peer
 
     def _validated_user_id(self, request: Request) -> str | None:
@@ -62,13 +66,18 @@ class RedisRateLimiter:
         if not secret:
             return None
         try:
-            claims = jwt.decode(
-                raw,
-                secret,
-                algorithms=[settings.auth_jwt_algorithm],
-                options={"require": ["sub", "exp", "iat"]},
-                leeway=max(0, int(settings.auth_jwt_leeway_seconds)),
-            )
+            decode_kwargs: dict = {
+                "jwt": raw,
+                "key": secret,
+                "algorithms": [settings.auth_jwt_algorithm],
+                "options": {"require": ["sub", "exp", "iat"]},
+                "leeway": max(0, int(settings.auth_jwt_leeway_seconds)),
+            }
+            if settings.auth_jwt_issuer:
+                decode_kwargs["issuer"] = settings.auth_jwt_issuer
+            if settings.auth_jwt_audience:
+                decode_kwargs["audience"] = settings.auth_jwt_audience
+            claims = jwt.decode(**decode_kwargs)
         except Exception:
             return None
         sub = str(claims.get("sub") or "").strip()
@@ -102,12 +111,20 @@ class RedisRateLimiter:
         key = self._key(request)
         try:
             count = int(self.redis.incr(key))
-            if count == 1:
-                self.redis.expire(key, self.window_seconds + 1)
-            return count <= self._limit_for(request.url.path)
         except Exception:
             # Auth and AI fail closed. Other routes stay available if Redis blips.
             return not self._fail_closed(request.url.path)
+        try:
+            ttl = int(self.redis.ttl(key))
+        except Exception:
+            ttl = -1
+        if count == 1 or ttl < 0:
+            try:
+                self.redis.expire(key, self.window_seconds + 1)
+            except Exception:
+                # Keep the counted request decision even if TTL setup fails.
+                pass
+        return count <= self._limit_for(request.url.path)
 
 
 def make_rate_limit_middleware(limiter: RedisRateLimiter):
