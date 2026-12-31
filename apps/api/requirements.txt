@@ -14,6 +14,8 @@ fakeredis==2.23.3
 
 # Uploads (multipart/form-data)
 python-multipart==0.0.9
+# Optional S3 backend. Default STORAGE_BACKEND remains local.
+boto3==1.35.36
 
 # Parsing/OCR (Phase 3)
 pypdf==4.3.1

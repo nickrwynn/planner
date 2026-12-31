@@ -1,0 +1,73 @@
+from __future__ import annotations
+
+from io import BytesIO
+
+from app.services.storage.s3 import S3StorageService, parse_s3_storage_path
+
+
+class _FakeBody:
+    def __init__(self, data: bytes) -> None:
+        self._buf = BytesIO(data)
+
+    def read(self) -> bytes:
+        return self._buf.read()
+
+
+class _FakeS3:
+    def __init__(self) -> None:
+        self.objects: dict[tuple[str, str], bytes] = {}
+
+    def put_object(self, *, Bucket: str, Key: str, Body: bytes) -> None:
+        self.objects[(Bucket, Key)] = Body
+
+    def get_object(self, *, Bucket: str, Key: str):
+        return {"Body": _FakeBody(self.objects[(Bucket, Key)])}
+
+    def delete_object(self, *, Bucket: str, Key: str) -> None:
+        self.objects.pop((Bucket, Key), None)
+
+
+def test_parse_s3_storage_path():
+    assert parse_s3_storage_path("s3://bucket/a/b.pdf") == ("bucket", "a/b.pdf")
+
+
+def test_s3_put_get_delete_round_trip(monkeypatch):
+    fake = _FakeS3()
+    monkeypatch.setattr("boto3.client", lambda *args, **kwargs: fake)
+    storage = S3StorageService(bucket="studyflows")
+    stored = storage.put_bytes(relative_path="user/file.txt", data=b"hello-s3")
+    assert stored.storage_path == "s3://studyflows/user/file.txt"
+    assert storage.get_bytes(storage_path=stored.storage_path) == b"hello-s3"
+    storage.delete(relative_path="user/file.txt")
+    assert fake.objects == {}
+
+
+def test_s3_content_route_returns_object_bytes(client, db_session, monkeypatch):
+    from app.models.resource import Resource
+    from app.models.user import User
+
+    user = db_session.query(User).first()
+    if user is None:
+        # Dev auth creates the user on first request.
+        client.get("/courses")
+        user = db_session.query(User).first()
+    assert user is not None
+    resource = Resource(
+        user_id=user.id,
+        title="S3 file",
+        resource_type="file",
+        mime_type="text/plain",
+        original_filename="s3.txt",
+        storage_path="s3://studyflows/user/s3.txt",
+    )
+    db_session.add(resource)
+    db_session.commit()
+    db_session.refresh(resource)
+
+    monkeypatch.setattr(
+        "app.api.routes.resources.read_storage_bytes",
+        lambda settings, storage_path: b"from-s3",
+    )
+    res = client.get(f"/resources/{resource.id}/content")
+    assert res.status_code == 200
+    assert res.content == b"from-s3"
