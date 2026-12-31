@@ -235,22 +235,34 @@ def solve(problem: SchedulingProblem) -> SolveResult:
         for pred in task.depends_on:
             if pred in task_end_slot and task.task_id in task_start_slot:
                 model.Add(task_start_slot[task.task_id] >= task_end_slot[pred])
+                if pred in frozen_end_by_task:
+                    pred_end = frozen_end_by_task[pred]
+                    min_start = len(slots)
+                    for idx, slot_start in enumerate(slots):
+                        if slot_start >= pred_end:
+                            min_start = idx
+                            break
+                    model.Add(task_start_slot[task.task_id] >= min_start)
             elif pred in frozen_end_by_task and task.task_id in task_start_slot:
                 pred_end = frozen_end_by_task[pred]
+                min_start = len(slots)
                 for idx, slot_start in enumerate(slots):
-                    if slot_start < pred_end:
-                        model.Add(task_start_slot[task.task_id] >= idx + 1)
+                    if slot_start >= pred_end:
+                        min_start = idx
                         break
+                model.Add(task_start_slot[task.task_id] >= min_start)
             elif pred not in task_end_slot and pred not in frozen_end_by_task and task.task_id in task_start_slot:
-                return SolveResult(
-                    status="INFEASIBLE",
-                    explanation=[
-                        f"Predecessor {pred} is unfinished and unscheduled",
-                        "Hard constraints were not relaxed",
-                    ],
-                    weights=weights,
-                    feasibility=feasibility,
-                )
+                unfinished = any(item.task_id == pred for item in problem.tasks)
+                if unfinished:
+                    return SolveResult(
+                        status="INFEASIBLE",
+                        explanation=[
+                            f"Predecessor {pred} is unfinished and unscheduled",
+                            "Hard constraints were not relaxed",
+                        ],
+                        weights=weights,
+                        feasibility=feasibility,
+                    )
 
     # Objective
     obj_terms = []

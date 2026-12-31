@@ -66,6 +66,8 @@ def create_block(
     try:
         return calendar_service.create_block(db, user=user, data=payload)
     except ValueError as exc:
+        if str(exc) == "STALE_PROPOSAL":
+            raise HTTPException(status_code=409, detail="STALE_PROPOSAL") from exc
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
@@ -92,7 +94,12 @@ def delete_block(block_id: UUID, db: Session = Depends(get_db_from_request), use
     block = calendar_service.get_block_for_user(db, user=user, block_id=block_id)
     if not block:
         raise HTTPException(status_code=404, detail="Block not found")
-    calendar_service.delete_block(db, user=user, block=block)
+    try:
+        calendar_service.delete_block(db, user=user, block=block)
+    except ValueError as exc:
+        if str(exc) == "STALE_PROPOSAL":
+            raise HTTPException(status_code=409, detail="STALE_PROPOSAL") from exc
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     return {"ok": True}
 
 

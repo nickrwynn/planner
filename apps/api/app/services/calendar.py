@@ -56,7 +56,14 @@ def _audit(db: Session, *, user: User, version: int, action: str, detail: dict |
     db.add(CalendarAuditEvent(user_id=user.id, calendar_version=version, action=action, detail_json=detail))
 
 
-def bump_version(db: Session, *, user: User, reason: str, detail: dict | None = None) -> CalendarState:
+def bump_version(
+    db: Session,
+    *,
+    user: User,
+    reason: str,
+    detail: dict | None = None,
+    commit: bool = True,
+) -> CalendarState:
     state = get_or_create_state(db, user=user)
     current = state.calendar_version
     result = db.execute(
@@ -68,8 +75,9 @@ def bump_version(db: Session, *, user: User, reason: str, detail: dict | None = 
         db.rollback()
         raise ValueError("STALE_PROPOSAL")
     _audit(db, user=user, version=current + 1, action=reason, detail=detail)
-    db.commit()
-    db.refresh(state)
+    if commit:
+        db.commit()
+        db.refresh(state)
     return state
 
 
@@ -136,6 +144,7 @@ def update_state(db: Session, *, user: User, data: CalendarStateUpdate) -> Calen
     state = get_or_create_state(db, user=user)
     if data.expected_version is not None and data.expected_version != state.calendar_version:
         raise ValueError("STALE_PROPOSAL")
+    snapshot_calendar(db, user=user, reason="pre_update_state")
     if data.timezone is not None:
         state.timezone = data.timezone
     if data.min_sleep_minutes is not None:
@@ -144,10 +153,11 @@ def update_state(db: Session, *, user: User, data: CalendarStateUpdate) -> Calen
         state.sleep_start_local = data.sleep_start_local
     if data.preferences_json is not None:
         state.preferences_json = data.preferences_json
-    snapshot_calendar(db, user=user, reason="pre_update_state")
     db.add(state)
+    bump_version(db, user=user, reason="update_state", commit=False)
     db.commit()
-    return bump_version(db, user=user, reason="update_state")
+    db.refresh(state)
+    return state
 
 
 def list_blocks(db: Session, *, user: User) -> list[CalendarBlock]:
@@ -176,9 +186,9 @@ def create_block(db: Session, *, user: User, data: CalendarBlockCreate) -> Calen
     snapshot_calendar(db, user=user, reason="pre_create_block")
     block = CalendarBlock(user_id=user.id, **data.model_dump())
     db.add(block)
+    db.flush()
+    bump_version(db, user=user, reason="create_block", detail={"block_id": str(block.id)}, commit=False)
     db.commit()
-    db.refresh(block)
-    bump_version(db, user=user, reason="create_block", detail={"block_id": str(block.id)})
     db.refresh(block)
     return block
 
@@ -193,21 +203,22 @@ def update_block(db: Session, *, user: User, block: CalendarBlock, data: Calenda
         task = db.get(Task, block.task_id)
         if task:
             original_due = task.due_at
-    snapshot_calendar(db, user=user, reason="pre_update_block")
     payload = data.model_dump(exclude_unset=True)
     payload.pop("expected_version", None)
+    next_start = ensure_utc(payload.get("start_at", block.start_at))
+    next_end = ensure_utc(payload.get("end_at", block.end_at))
+    if next_end <= next_start:
+        raise ValueError("end_at must be after start_at")
+    snapshot_calendar(db, user=user, reason="pre_update_block")
     for key, value in payload.items():
         setattr(block, key, value)
-    if block.end_at <= block.start_at:
-        raise ValueError("end_at must be after start_at")
     db.add(block)
-    db.commit()
     if task is not None and task.due_at != original_due:
         # Rescheduling a session must never rewrite the assignment deadline.
         task.due_at = original_due
         db.add(task)
-        db.commit()
-    bump_version(db, user=user, reason="update_block", detail={"block_id": str(block.id)})
+    bump_version(db, user=user, reason="update_block", detail={"block_id": str(block.id)}, commit=False)
+    db.commit()
     db.refresh(block)
     return block
 
@@ -215,8 +226,8 @@ def update_block(db: Session, *, user: User, block: CalendarBlock, data: Calenda
 def delete_block(db: Session, *, user: User, block: CalendarBlock) -> None:
     snapshot_calendar(db, user=user, reason="pre_delete_block")
     db.delete(block)
+    bump_version(db, user=user, reason="delete_block", commit=False)
     db.commit()
-    bump_version(db, user=user, reason="delete_block")
 
 
 def add_dependency(db: Session, *, user: User, predecessor: UUID, successor: UUID) -> TaskDependency:
@@ -230,12 +241,13 @@ def add_dependency(db: Session, *, user: User, predecessor: UUID, successor: UUI
     edge = TaskDependency(user_id=user.id, predecessor_task_id=predecessor, successor_task_id=successor)
     db.add(edge)
     try:
+        db.flush()
+        bump_version(db, user=user, reason="add_dependency", commit=False)
         db.commit()
     except IntegrityError as exc:
         db.rollback()
         raise ValueError("dependency already exists or is invalid") from exc
     db.refresh(edge)
-    bump_version(db, user=user, reason="add_dependency")
     return edge
 
 
@@ -289,7 +301,23 @@ def build_problem_from_db(db: Session, *, user: User, req: SolveRequest) -> Sche
                 )
                 if start < ensure_utc(req.horizon_start) or start >= window_end:
                     preserved_sessions.append(b)
-        done_minutes = sum(int((b.end_at - b.start_at).total_seconds() // 60) for b in preserved_sessions)
+        done_minutes = 0
+        for b in preserved_sessions:
+            interval = Interval(
+                start=ensure_utc(b.start_at),
+                end=ensure_utc(b.end_at),
+                title=b.title,
+                block_id=str(b.id),
+                task_id=str(b.task_id) if b.task_id else None,
+                locked=b.locked,
+                completed=b.completed,
+                kind=b.kind,
+            )
+            cover_end = max(ensure_utc(req.horizon_end), ensure_utc(b.start_at) + timedelta(days=400))
+            for occ in expand_recurrence(
+                interval, ensure_utc(b.start_at), cover_end, b.recurrence_rule, tz_name=state.timezone
+            ):
+                done_minutes += int((occ.end - occ.start).total_seconds() // 60)
         remaining = max(0, remaining - done_minutes)
         if remaining <= 0:
             continue
@@ -324,7 +352,9 @@ def build_problem_from_db(db: Session, *, user: User, req: SolveRequest) -> Sche
             setup_minutes=block.setup_minutes,
             recovery_minutes=block.recovery_minutes,
         )
-        expanded = expand_recurrence(interval, req.horizon_start, req.horizon_end, block.recurrence_rule)
+        expanded = expand_recurrence(
+            interval, req.horizon_start, req.horizon_end, block.recurrence_rule, tz_name=state.timezone
+        )
         targets = expanded
         if block.kind == "availability":
             availability.extend(targets)
@@ -485,6 +515,8 @@ def approve_proposal(db: Session, *, user: User, proposal: ScheduleProposal, exp
         raise ValueError("STALE_PROPOSAL")
 
     for s in sessions:
+        if s.get("locked") or s.get("completed"):
+            continue
         task_id = s.get("task_id") or None
         if not task_id:
             continue
@@ -517,11 +549,11 @@ def approve_proposal(db: Session, *, user: User, proposal: ScheduleProposal, exp
             )
         proposal.status = "approved"
         db.add(proposal)
+        bump_version(db, user=user, reason="approve_proposal", detail={"proposal_id": str(proposal.id)}, commit=False)
         db.commit()
     except Exception:
         db.rollback()
         raise
-    bump_version(db, user=user, reason="approve_proposal", detail={"proposal_id": str(proposal.id)})
     db.refresh(proposal)
     return proposal
 
@@ -544,12 +576,19 @@ def undo_last(db: Session, *, user: User) -> CalendarState:
         db.execute(
             select(ScheduleSnapshot)
             .where(ScheduleSnapshot.user_id == user.id)
-            .order_by(ScheduleSnapshot.created_at.desc())
+            .order_by(ScheduleSnapshot.created_at.desc(), ScheduleSnapshot.calendar_version.desc())
         ).scalars()
     )
-    if not snaps:
+    undoable = [snap for snap in snaps if snap.reason != "pre_restore"]
+    if not undoable:
         raise ValueError("nothing to undo")
-    return restore_snapshot(db, user=user, snapshot=snaps[0], expected_version=None)
+    target = undoable[0]
+    state = restore_snapshot(
+        db, user=user, snapshot=target, expected_version=None, record_pre_restore=False
+    )
+    db.delete(target)
+    db.commit()
+    return state
 
 
 def restore_snapshot(
@@ -558,11 +597,13 @@ def restore_snapshot(
     user: User,
     snapshot: ScheduleSnapshot,
     expected_version: int | None,
+    record_pre_restore: bool = True,
 ) -> CalendarState:
     state = get_or_create_state(db, user=user)
     if expected_version is not None and expected_version != state.calendar_version:
         raise ValueError("STALE_PROPOSAL")
-    snapshot_calendar(db, user=user, reason="pre_restore")
+    if record_pre_restore:
+        snapshot_calendar(db, user=user, reason="pre_restore")
     payload = snapshot.snapshot_json
     try:
         for block in list_blocks(db, user=user):
