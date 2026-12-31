@@ -10,6 +10,8 @@ export default function LearningPathsPage() {
   const [paths, setPaths] = useState<LearningPath[]>([]);
   const [title, setTitle] = useState("");
   const [kind, setKind] = useState("general");
+  const [nl, setNl] = useState("");
+  const [draft, setDraft] = useState<LearningPath & { assumptions?: string[]; saved?: boolean } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
 
@@ -41,10 +43,68 @@ export default function LearningPathsPage() {
     }
   }
 
+  async function onDraft(e: React.FormEvent) {
+    e.preventDefault();
+    if (!nl.trim()) return;
+    try {
+      const next = await apiPost<LearningPath & { assumptions?: string[]; saved?: boolean }>(
+        "/learning-paths/draft-from-nl",
+        { message: nl.trim() }
+      );
+      setDraft(next);
+      setTitle(next.title);
+      setKind(next.kind || "general");
+    } catch (err) {
+      setError(toErrorMessage(err));
+    }
+  }
+
+  async function onSaveDraft() {
+    if (!draft) return;
+    try {
+      await apiPost("/learning-paths", {
+        title: title.trim() || draft.title,
+        description: draft.description,
+        kind,
+        objectives: draft.objectives,
+        weekly_minutes_budget: draft.weekly_minutes_budget,
+      });
+      setDraft(null);
+      setNl("");
+      await refresh();
+    } catch (err) {
+      setError(toErrorMessage(err));
+    }
+  }
+
   return (
     <main style={{ padding: 24, maxWidth: 880 }}>
       <h1>Learning Paths</h1>
       <p>Organize academic courses and nonacademic skills. Canvas is optional.</p>
+      <form onSubmit={onDraft} style={{ display: "grid", gap: 8, marginBottom: 16 }}>
+        <textarea
+          value={nl}
+          onChange={(e) => setNl(e.target.value)}
+          placeholder="I want to learn FPGA development. I already know C++ and computer architecture, but I have limited digital logic experience. I can dedicate 6 hours per week."
+          aria-label="Describe what you want to learn"
+          rows={3}
+        />
+        <button type="submit">Propose path from description</button>
+      </form>
+      {draft ? (
+        <section style={{ border: "1px solid #d1d5db", padding: 12, marginBottom: 16 }}>
+          <h2>Draft path — inspect before saving</h2>
+          <p>{draft.description}</p>
+          <ul>
+            {(draft.assumptions || []).map((item) => (
+              <li key={item}>{item}</li>
+            ))}
+          </ul>
+          <button type="button" onClick={() => void onSaveDraft()}>
+            Save draft
+          </button>
+        </section>
+      ) : null}
       <form onSubmit={onCreate} style={{ display: "flex", gap: 8, marginBottom: 16 }}>
         <input
           value={title}

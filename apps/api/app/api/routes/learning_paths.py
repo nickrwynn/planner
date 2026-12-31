@@ -6,8 +6,18 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_user, get_db_from_request
-from app.schemas.learning_path import LearningPathCreate, LearningPathRead, LearningPathUpdate
+from app.ai.budgets import AIBudgetExceeded, AIBudgetUnavailable, reserve_ai_usage
+from app.ai.context import ai_request_context
+from app.ai.llm import is_llm_configured
+from app.schemas.learning_path import (
+    LearningPathCreate,
+    LearningPathDraft,
+    LearningPathDraftRequest,
+    LearningPathRead,
+    LearningPathUpdate,
+)
 from app.services import learning_paths as path_service
+from app.services.learning_path_nl import draft_to_dict, maybe_enrich_draft, parse_path_request
 
 router = APIRouter(prefix="/learning-paths", tags=["learning-paths"])
 
@@ -20,6 +30,36 @@ def list_learning_paths(
 ):
     path_service.backfill_paths_for_user(db, user=user)
     return [path_service.to_read(p) for p in path_service.list_paths(db, user=user, include_archived=include_archived)]
+
+
+@router.post("/draft-from-nl", response_model=LearningPathDraft)
+def draft_learning_path_from_nl(
+    payload: LearningPathDraftRequest,
+    db: Session = Depends(get_db_from_request),
+    user=Depends(get_current_user),
+):
+    draft = parse_path_request(payload.message)
+    if is_llm_configured():
+        try:
+            reserve_ai_usage(
+                db,
+                user_id=user.id,
+                endpoint="/learning-paths/draft-from-nl",
+                capability="curriculum",
+                plan="free",
+            )
+        except AIBudgetExceeded as exc:
+            raise HTTPException(status_code=429, detail=exc.detail) from exc
+        except AIBudgetUnavailable as exc:
+            raise HTTPException(status_code=503, detail=exc.detail) from exc
+        with ai_request_context(
+            user_id=user.id,
+            db=db,
+            endpoint="/learning-paths/draft-from-nl",
+            capability="curriculum",
+        ):
+            draft = maybe_enrich_draft(draft, payload.message)
+    return LearningPathDraft.model_validate(draft_to_dict(draft))
 
 
 @router.post("", response_model=LearningPathRead)
