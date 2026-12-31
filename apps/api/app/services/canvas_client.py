@@ -33,6 +33,26 @@ def canvas_host_allowed(host: str) -> bool:
     return False
 
 
+def canvas_storage_host_allowed(host: str) -> bool:
+    hostname = (host or "").split(":")[0].strip().lower().rstrip(".")
+    if not hostname:
+        return False
+    if canvas_host_allowed(hostname):
+        return True
+    storage_suffixes = (
+        ".canvas-user-content.com",
+        ".inscloudgate.net",
+    )
+    for suffix in storage_suffixes:
+        if hostname.endswith(suffix) or hostname == suffix[1:]:
+            return True
+    if hostname == "s3.amazonaws.com" or hostname.endswith(".s3.amazonaws.com"):
+        return True
+    if ".s3." in hostname and hostname.endswith(".amazonaws.com"):
+        return True
+    return False
+
+
 def assert_canvas_url_allowed(url: str, *, base_url: str | None = None) -> str:
     parsed = urlparse(url)
     if parsed.scheme not in {"http", "https"} or not parsed.netloc:
@@ -47,6 +67,21 @@ def assert_canvas_url_allowed(url: str, *, base_url: str | None = None) -> str:
         if parsed.scheme != base.scheme or parsed.netloc.lower() != base.netloc.lower():
             raise CanvasAPIError("Canvas URL must stay on the connected Canvas origin")
     return url
+
+
+def assert_canvas_download_url_allowed(url: str, *, allow_storage: bool = False) -> str:
+    parsed = urlparse(url)
+    if parsed.scheme not in {"http", "https"} or not parsed.netloc:
+        raise CanvasAPIError("Canvas URL must be a valid http(s) URL")
+    settings = get_settings()
+    if settings.is_production_profile() and parsed.scheme != "https":
+        raise CanvasAPIError("Canvas URL must use HTTPS in production")
+    host = parsed.hostname or ""
+    if canvas_host_allowed(host):
+        return url
+    if allow_storage and canvas_storage_host_allowed(host):
+        return url
+    raise CanvasAPIError("Canvas host is not on the allowlist")
 
 
 def normalize_canvas_base_url(base_url: str) -> str:
@@ -107,6 +142,12 @@ class CanvasClient:
             headers["Authorization"] = f"Bearer {self.access_token}"
         if self.session_cookie:
             headers["Cookie"] = f"canvas_session={self.session_cookie}"
+        return headers
+
+    def _headers_for_url(self, url: str) -> dict[str, str]:
+        headers = self._headers()
+        if urlparse(url).netloc.lower() != urlparse(self.base_url).netloc.lower():
+            return {k: v for k, v in headers.items() if k.lower() not in {"authorization", "cookie"}}
         return headers
 
     def _url(self, path: str) -> str:
@@ -237,30 +278,33 @@ class CanvasClient:
     def download_bytes(self, url: str, *, max_bytes: int = 20 * 1024 * 1024) -> bytes:
         if not url:
             raise CanvasAPIError("Missing download URL")
-        assert_canvas_url_allowed(url)
+        assert_canvas_download_url_allowed(url)
         try:
             with httpx.Client(timeout=60.0, follow_redirects=False) as client:
                 current = url
-                headers = self._headers()
                 res = None
-                for _ in range(5):
-                    assert_canvas_url_allowed(current)
+                completed = False
+                for hop in range(5):
+                    assert_canvas_download_url_allowed(current, allow_storage=hop > 0)
+                    headers = self._headers_for_url(current)
                     req = client.build_request("GET", current, headers=headers)
                     res = client.send(req, stream=True)
                     if res.status_code not in {301, 302, 303, 307, 308}:
+                        completed = True
                         break
                     location = res.headers.get("Location") or res.headers.get("location")
                     res.close()
                     if not location:
                         raise CanvasAPIError("Canvas download redirect missing Location")
                     nxt = urljoin(current, location)
-                    assert_canvas_url_allowed(nxt)
-                    if urlparse(nxt).netloc.lower() != urlparse(self.base_url).netloc.lower():
-                        headers = {k: v for k, v in headers.items() if k.lower() not in {"authorization", "cookie"}}
+                    assert_canvas_download_url_allowed(nxt, allow_storage=True)
                     current = nxt
                 if res is None:
                     raise CanvasAPIError("Canvas download failed")
-                with res:
+                if not completed:
+                    res.close()
+                    raise CanvasAPIError("Canvas download exceeded redirect limit")
+                try:
                     if res.status_code >= 400:
                         detail = res.read()[:200]
                         raise CanvasAPIError(
@@ -275,6 +319,8 @@ class CanvasClient:
                             raise CanvasAPIError("Canvas file exceeds download size limit", status_code=413)
                         chunks.append(chunk)
                     return b"".join(chunks)
+                finally:
+                    res.close()
         except CanvasAPIError:
             raise
         except httpx.HTTPError as exc:

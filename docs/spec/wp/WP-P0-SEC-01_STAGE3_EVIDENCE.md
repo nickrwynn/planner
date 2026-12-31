@@ -10,7 +10,7 @@
 
 ```text
 python3 -m pytest -q
-172 passed
+180 passed
 ```
 
 New coverage in `tests/test_canvas_outbound.py`:
@@ -18,6 +18,9 @@ New coverage in `tests/test_canvas_outbound.py`:
 - production HTTP Canvas URL rejected
 - off-origin download rejected
 - off-origin pagination `Link` rejected
+- Canvas file redirects to Instructure storage hosts succeed without credentials
+- credentials are not sent to another allowlisted Canvas host
+- download redirect limit raises `CanvasAPIError`
 - AES-GCM round trip
 
 Legacy JWT-encrypted credentials still decrypt (`tests/test_ops_secrets.py`).

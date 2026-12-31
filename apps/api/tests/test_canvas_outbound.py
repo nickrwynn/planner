@@ -65,3 +65,57 @@ def test_aesgcm_round_trip(monkeypatch):
 
 def test_assert_allows_tamu_https():
     assert assert_canvas_url_allowed("https://canvas.tamu.edu/api/v1/users/self")
+
+
+def _patch_httpx(monkeypatch, handler):
+    transport = httpx.MockTransport(handler)
+
+    class PatchedClient(httpx.Client):
+        def __init__(self, *args, **kwargs):
+            kwargs["transport"] = transport
+            super().__init__(*args, **kwargs)
+
+    monkeypatch.setattr("app.services.canvas_client.httpx.Client", PatchedClient)
+
+
+def test_download_follows_canvas_storage_redirect_without_credentials(monkeypatch):
+    seen: list[tuple[str, str | None]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append((str(request.url), request.headers.get("authorization")))
+        if request.url.host == "canvas.tamu.edu":
+            return httpx.Response(
+                302,
+                headers={"Location": "https://inst-fs.inscloudgate.net/files/notes.pdf"},
+            )
+        return httpx.Response(200, content=b"pdf-bytes")
+
+    _patch_httpx(monkeypatch, handler)
+    client = CanvasClient(base_url="https://canvas.tamu.edu", access_token="tok")
+    assert client.download_bytes("https://canvas.tamu.edu/files/1/download") == b"pdf-bytes"
+    assert seen[0][1] == "Bearer tok"
+    assert seen[1][0].startswith("https://inst-fs.inscloudgate.net/")
+    assert seen[1][1] is None
+
+
+def test_download_strips_credentials_for_other_allowlisted_host(monkeypatch):
+    seen: list[str | None] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request.headers.get("authorization"))
+        return httpx.Response(200, content=b"other-tenant")
+
+    _patch_httpx(monkeypatch, handler)
+    client = CanvasClient(base_url="https://canvas.tamu.edu", access_token="tok")
+    assert client.download_bytes("https://school.instructure.com/files/1/download") == b"other-tenant"
+    assert seen == [None]
+
+
+def test_download_redirect_limit_raises_canvas_error(monkeypatch):
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(302, headers={"Location": "https://canvas.tamu.edu/files/next"})
+
+    _patch_httpx(monkeypatch, handler)
+    client = CanvasClient(base_url="https://canvas.tamu.edu", access_token="tok")
+    with pytest.raises(CanvasAPIError, match="redirect limit"):
+        client.download_bytes("https://canvas.tamu.edu/files/1/download")
