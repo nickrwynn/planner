@@ -44,7 +44,9 @@ def get_resource_for_user(db: Session, *, user: User, resource_id: UUID) -> Reso
 
 
 def create_resource(db: Session, *, user: User, data: ResourceCreate) -> Resource:
-    resource = Resource(user_id=user.id, **data.model_dump())
+    payload = data.model_dump()
+    payload.pop("storage_path", None)
+    resource = Resource(user_id=user.id, **payload)
     db.add(resource)
     db.commit()
     db.refresh(resource)
@@ -53,6 +55,7 @@ def create_resource(db: Session, *, user: User, data: ResourceCreate) -> Resourc
 
 def update_resource(db: Session, *, resource: Resource, data: ResourceUpdate) -> Resource:
     patch = data.model_dump(exclude_unset=True)
+    patch.pop("storage_path", None)
     for k, v in patch.items():
         setattr(resource, k, v)
     db.add(resource)

@@ -27,6 +27,17 @@ class LocalFilesystemStorage(StorageService):
             f.write(data)
         return StoredObject(storage_path=str(full), size_bytes=len(data))
 
+    def get_bytes(self, *, storage_path: str) -> bytes:
+        path = Path(storage_path)
+        if not path.is_absolute():
+            path = self._full_path(storage_path)
+        else:
+            try:
+                path.resolve().relative_to(self._root)
+            except ValueError as e:
+                raise ValueError("Invalid storage path: path escapes storage root") from e
+        return path.read_bytes()
+
     def delete(self, *, relative_path: str) -> None:
         full = self._full_path(relative_path)
         try:

@@ -15,7 +15,9 @@ from app.parsing.ocr import OcrEnvironmentError, OcrParseError, classify_ocr_err
 from app.parsing.pdf import PdfParseError, extract_pdf_pages
 from app.indexing.chunk_embeddings import embed_resource_chunks_if_configured
 from app.indexing.chunking import chunk_text
+from app.core.config import get_settings
 from app.services.resource_lifecycle import merge_event_details, record_resource_event, transition_resource_lifecycle
+from app.services.storage import materialize_storage_path, read_storage_bytes
 
 
 def _classify_index_error(exc: Exception) -> str:
@@ -26,6 +28,8 @@ def _classify_index_error(exc: Exception) -> str:
         return "ocr_parse_error"
     if isinstance(exc, PdfParseError):
         return exc.code
+    if "cannot read storage object" in msg:
+        return "storage_read_error"
     if "pdf" in msg:
         return "pdf_parse_error"
     if "unsupported" in msg or "mime" in msg:
@@ -112,13 +116,27 @@ def index_resource(
     resource.metadata_json = meta
     resource.parse_pipeline_version = "v1"
     resource.chunking_version = "char-v1"
-    if resource.storage_path and Path(resource.storage_path).exists():
-        try:
-            resource.content_sha256 = hashlib.sha256(Path(resource.storage_path).read_bytes()).hexdigest()
-        except Exception:
-            pass
+    source_path = resource.storage_path
+    materialized_tmp = None
 
     try:
+        if resource.storage_path and str(resource.storage_path).startswith("s3://"):
+            try:
+                source_path = materialize_storage_path(get_settings(), resource.storage_path)
+            except Exception as exc:
+                raise RuntimeError(f"cannot read storage object: {exc}") from exc
+            materialized_tmp = source_path
+        if source_path and Path(source_path).exists():
+            try:
+                resource.content_sha256 = hashlib.sha256(Path(source_path).read_bytes()).hexdigest()
+            except Exception:
+                pass
+        elif resource.storage_path and str(resource.storage_path).startswith("s3://"):
+            try:
+                resource.content_sha256 = hashlib.sha256(read_storage_bytes(get_settings(), resource.storage_path)).hexdigest()
+            except Exception:
+                pass
+
         resource.parse_status = "parsing"
         transition_resource_lifecycle(
             resource,
@@ -133,7 +151,7 @@ def index_resource(
         chunks_to_insert: list[ResourceChunk] = []
 
         if mime == "application/pdf" or resource.storage_path.lower().endswith(".pdf"):
-            pages = extract_pdf_pages(resource.storage_path)
+            pages = extract_pdf_pages(source_path)
             # chunk_text() resets indices per call; keep a resource-wide unique index.
             next_chunk_index = 0
             for page in pages:
@@ -179,7 +197,7 @@ def index_resource(
             db.commit()
 
             try:
-                ocr = ocr_image(resource.storage_path)
+                ocr = ocr_image(source_path)
             except OcrEnvironmentError as e:
                 code = classify_ocr_error(e)
                 meta = dict(resource.metadata_json or {})
@@ -274,7 +292,7 @@ def index_resource(
             )
 
         elif mime.startswith("text/") or resource.storage_path.lower().endswith(".txt"):
-            raw_text = Path(resource.storage_path).read_text(encoding="utf-8", errors="replace")
+            raw_text = Path(source_path).read_text(encoding="utf-8", errors="replace")
             for ch in chunk_text(text=raw_text, page_number=None):
                 chunks_to_insert.append(
                     ResourceChunk(
@@ -462,4 +480,10 @@ def index_resource(
         resource.indexed_at = None
         db.add(resource)
         db.commit()
+    finally:
+        if materialized_tmp:
+            try:
+                Path(materialized_tmp).unlink(missing_ok=True)
+            except Exception:
+                pass
 

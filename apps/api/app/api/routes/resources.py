@@ -4,10 +4,11 @@ import hashlib
 import mimetypes
 import shutil
 from pathlib import Path
+from urllib.parse import quote
 from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, Response
 from redis import Redis
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -34,7 +35,7 @@ from app.services import jobs as job_service
 from app.services.resource_lifecycle import record_resource_event, transition_resource_lifecycle
 from app.services.resource_sections import list_resource_sections
 from app.services.resource_to_notes import send_resource_to_notes
-from app.services.storage import get_storage_service
+from app.services.storage import get_storage_service, read_storage_bytes
 from pydantic import BaseModel
 router = APIRouter(prefix="/resources", tags=["resources"])
 
@@ -513,13 +514,23 @@ def get_resource_content(
         raise HTTPException(status_code=404, detail="Resource not found")
     if not resource.storage_path:
         raise HTTPException(status_code=404, detail="Resource has no file content")
+    filename = resource.original_filename or Path(str(resource.storage_path)).name
+    media = resource.mime_type or "application/octet-stream"
     if str(resource.storage_path).startswith("s3://"):
-        raise HTTPException(status_code=501, detail="S3 content streaming not implemented yet")
+        try:
+            data = read_storage_bytes(get_settings(), resource.storage_path)
+        except Exception as exc:  # noqa: BLE001
+            raise HTTPException(status_code=404, detail="Stored file missing") from exc
+        ascii_name = filename.encode("ascii", "replace").decode("ascii").replace('"', "")
+        disposition = f"attachment; filename=\"{ascii_name}\"; filename*=UTF-8''{quote(filename)}"
+        return Response(
+            content=data,
+            media_type=media,
+            headers={"Content-Disposition": disposition},
+        )
     path = Path(resource.storage_path)
     if not path.is_file():
         raise HTTPException(status_code=404, detail="Stored file missing")
-    filename = resource.original_filename or path.name
-    media = resource.mime_type or "application/octet-stream"
     return FileResponse(path, media_type=media, filename=filename)
 
 
