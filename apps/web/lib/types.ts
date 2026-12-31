@@ -14,7 +14,11 @@ export type LearningPath = {
   term?: string | null;
   color?: string | null;
   objectives?: string[] | null;
+  prior_knowledge?: string | null;
+  prerequisites?: string[] | null;
+  curriculum?: string[] | null;
   weekly_minutes_budget?: number | null;
+  estimated_effort_hours?: number | null;
   created_at: string;
   updated_at: string;
 };
