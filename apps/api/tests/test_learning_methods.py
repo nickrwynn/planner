@@ -75,6 +75,44 @@ def test_copied_summary_is_penalized(client):
     assert paraphrased["verbatim_penalty"] == 0
 
 
+def test_close_restatement_is_not_capped_as_a_copy(client):
+    source = "Linear independence means no vector is a combination of the others."
+    restatement = client.post(
+        "/study-flows/score",
+        json={
+            "source_text": source,
+            "student_text": "Linear independence means no vector is a combination of the other vectors.",
+        },
+    ).json()
+    copied = client.post("/study-flows/score", json={"source_text": source, "student_text": source}).json()
+    assert restatement["verbatim_penalty"] > 0
+    assert restatement["score"] > 0.45
+    assert copied["score"] <= 0.45
+    assert restatement["score"] > copied["score"]
+
+
+def test_short_source_explanation_is_not_capped_as_a_copy(client):
+    explained = client.post(
+        "/study-flows/score",
+        json={
+            "source_text": "Light absorption",
+            "student_text": (
+                "Light absorption matters because chlorophyll captures light and the plant "
+                "then makes glucose from carbon dioxide and water."
+            ),
+        },
+    ).json()
+    embedded = client.post(
+        "/study-flows/score",
+        json={
+            "source_text": "the cell",
+            "student_text": "Photosynthesis stores energy in the cellular structures of the leaf.",
+        },
+    ).json()
+    assert explained["score"] > 0.45
+    assert embedded["verbatim_penalty"] == 0
+
+
 def test_relationship_markers_need_source_overlap(client):
     res = client.post(
         "/study-flows/score",
@@ -180,7 +218,28 @@ def test_padded_copy_still_gets_verbatim_penalty(client):
     ).json()
     assert stuffed["coverage"] >= 0.85
     assert stuffed["verbatim_penalty"] > 0
+    assert stuffed["score"] <= 0.45
     assert "own words" in stuffed["feedback"].lower()
+    repeated = "Cells cells cells divide divide divide after after after growth growth growth."
+    repeated_pad = client.post(
+        "/study-flows/score",
+        json={
+            "source_text": repeated,
+            "student_text": repeated + " " + " ".join(f"paddingtoken{i}" for i in range(20)),
+        },
+    ).json()
+    assert repeated_pad["verbatim_penalty"] > 0
+    assert repeated_pad["score"] <= 0.45
+    short_words = "Ions move and cells grow after light."
+    short_pad = client.post(
+        "/study-flows/score",
+        json={
+            "source_text": short_words,
+            "student_text": short_words + " " + " ".join(f"paddingtoken{i}" for i in range(12)),
+        },
+    ).json()
+    assert short_pad["verbatim_penalty"] > 0
+    assert short_pad["score"] <= 0.45
 
 
 def test_no_fixed_learning_styles(client):
