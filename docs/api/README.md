@@ -10,7 +10,7 @@
 
 ## Route groups
 
-- `/courses`, `/tasks`, `/planner`, `/calendar`
+- `/courses`, `/tasks`, `/planner`, `/calendar`, `/learning`
 - `/resources`, `/jobs`, `/search`
 - `/notebooks`, `/note-documents`, `/note-pages`
 - `/ai/*`

@@ -29,4 +29,11 @@ from app.models.calendar import (  # noqa: E402,F401
     ScheduleSnapshot,
     TaskDependency,
 )
+from app.models.learning import (  # noqa: E402,F401
+    KgEdge,
+    KgNode,
+    LearnerState,
+    LearningEvent,
+    MethodObservation,
+)
 
