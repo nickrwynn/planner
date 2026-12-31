@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { EmptyState, ErrorState, LoadingState } from "../components/async-state";
 import { apiGet, toErrorMessage } from "../lib/api";
@@ -18,11 +19,28 @@ type PlannerUpcoming = {
 type InProgressFlow = {
   course_id: string;
   course_name: string;
+  resource_id?: string | null;
+  excerpt_id?: string | null;
+  page?: number | null;
   label: string;
   detail: string;
 };
 
+function flowHref(item: InProgressFlow): string {
+  const params = new URLSearchParams();
+  if (item.excerpt_id) params.set("excerpt_id", item.excerpt_id);
+  if (item.page != null) params.set("page", String(item.page));
+  if (item.resource_id) params.set("resource_id", item.resource_id);
+  const qs = params.toString();
+  return `/courses/${item.course_id}/study-flows${qs ? `?${qs}` : ""}`;
+}
+
+function taskHref(task: Task): string {
+  return task.course_id ? `/courses/${task.course_id}/tasks` : "/tasks";
+}
+
 export default function Home() {
+  const router = useRouter();
   const [courses, setCourses] = useState<Course[]>([]);
   const [tasks, setTasks] = useState<Task[]>([]);
   const [resources, setResources] = useState<Resource[]>([]);
@@ -61,9 +79,20 @@ export default function Home() {
     void refresh();
   }, [refresh]);
 
+  useEffect(() => {
+    const canvas = new URLSearchParams(window.location.search).get("canvas");
+    if (canvas === "connected" || canvas === "error") {
+      router.replace(`/settings?canvas=${encodeURIComponent(canvas)}`);
+    }
+  }, [router]);
+
   const openTasks = useMemo(() => tasks.filter((t) => t.status !== "done"), [tasks]);
   const doneTasks = tasks.length - openTasks.length;
   const upcoming = upcomingPlan.tasks.length > 0 ? upcomingPlan.tasks : openTasks.slice(0, 8);
+  const courseName = useMemo(() => {
+    const map = new Map(courses.map((c) => [c.id, c.name]));
+    return (id: string | null | undefined) => (id ? map.get(id) ?? "Course" : "Personal");
+  }, [courses]);
   const dueSoon = upcoming.filter((t) => t.due_at).length;
   const scheduleNote =
     openTasks.length === 0
@@ -94,9 +123,12 @@ export default function Home() {
               <ul style={{ margin: 0, paddingLeft: 18 }}>
                 {upcoming.slice(0, 6).map((t) => (
                   <li key={t.id} style={{ marginBottom: 8 }}>
-                    <strong>{t.title}</strong>
+                    <Link href={taskHref(t)} style={{ fontWeight: 700 }}>
+                      {t.title}
+                    </Link>
                     <div style={{ color: "var(--fg-muted)", fontSize: 12 }}>
-                      {t.due_at ? new Date(t.due_at).toLocaleString() : "No due date"}
+                      {courseName(t.course_id)}
+                      {t.due_at ? ` · ${new Date(t.due_at).toLocaleString()}` : " · No due date"}
                     </div>
                   </li>
                 ))}
@@ -112,7 +144,7 @@ export default function Home() {
               <ul style={{ margin: 0, paddingLeft: 18 }}>
                 {flows.slice(0, 4).map((flow) => (
                   <li key={`${flow.course_id}-${flow.label}`}>
-                    <Link href={`/courses/${flow.course_id}/study-flows`}>{flow.label}</Link>
+                    <Link href={flowHref(flow)}>{flow.label}</Link>
                     <div style={{ color: "var(--fg-muted)", fontSize: 12 }}>{flow.detail}</div>
                   </li>
                 ))}
@@ -163,8 +195,8 @@ export default function Home() {
               Is my schedule realistic?
             </h2>
             <p style={{ margin: 0 }}>{scheduleNote}</p>
-            <Link href="/settings" className="mutedLink">
-              Settings and integrations →
+            <Link href="/calendar" className="mutedLink">
+              Open Calendar →
             </Link>
           </section>
         </>
