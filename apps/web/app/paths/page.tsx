@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { EmptyState, ErrorState, LoadingState } from "../../components/async-state";
 import { apiGet, apiPost, toErrorMessage } from "../../lib/api";
 import type { LearningPath } from "../../lib/types";
@@ -31,6 +31,8 @@ export default function LearningPathsPage() {
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [savingDraft, setSavingDraft] = useState(false);
+  const [drafting, setDrafting] = useState(false);
+  const draftRequest = useRef(0);
 
   async function refresh() {
     setError(null);
@@ -62,9 +64,13 @@ export default function LearningPathsPage() {
 
   async function onDraft(e: React.FormEvent) {
     e.preventDefault();
-    if (!nl.trim()) return;
+    if (!nl.trim() || drafting || savingDraft) return;
+    const requestId = draftRequest.current + 1;
+    draftRequest.current = requestId;
+    setDrafting(true);
     try {
       const next = await apiPost<PathDraft>("/learning-paths/draft-from-nl", { message: nl.trim() });
+      if (requestId !== draftRequest.current) return;
       setDraft(next);
       setDraftTitle(next.title);
       setDraftKind(next.kind || "general");
@@ -75,7 +81,10 @@ export default function LearningPathsPage() {
       setEffortHours(next.estimated_effort_hours != null ? String(next.estimated_effort_hours) : "");
       setError(null);
     } catch (err) {
+      if (requestId !== draftRequest.current) return;
       setError(toErrorMessage(err));
+    } finally {
+      if (requestId === draftRequest.current) setDrafting(false);
     }
   }
 
@@ -90,7 +99,8 @@ export default function LearningPathsPage() {
   }
 
   async function onSaveDraft() {
-    if (!draft || savingDraft) return;
+    if (!draft || savingDraft || drafting) return;
+    const requestId = draftRequest.current;
     setSavingDraft(true);
     try {
       await apiPost("/learning-paths", {
@@ -104,6 +114,10 @@ export default function LearningPathsPage() {
         weekly_minutes_budget: optionalNumber(weeklyMinutes, "Weekly minutes budget"),
         estimated_effort_hours: optionalNumber(effortHours, "Estimated effort hours"),
       });
+      if (requestId !== draftRequest.current) {
+        await refresh();
+        return;
+      }
       setDraft(null);
       setNl("");
       setPriorKnowledge("");
@@ -131,7 +145,9 @@ export default function LearningPathsPage() {
           aria-label="Describe what you want to learn"
           rows={3}
         />
-        <button type="submit">Propose path from description</button>
+        <button type="submit" disabled={drafting || savingDraft}>
+          {drafting ? "Proposing…" : "Propose path from description"}
+        </button>
       </form>
       {draft ? (
         <section style={{ border: "1px solid #d1d5db", padding: 12, marginBottom: 16, display: "grid", gap: 8 }}>
@@ -217,7 +233,7 @@ export default function LearningPathsPage() {
               style={{ display: "block" }}
             />
           </label>
-          <button type="button" onClick={() => void onSaveDraft()} disabled={savingDraft}>
+          <button type="button" onClick={() => void onSaveDraft()} disabled={savingDraft || drafting}>
             {savingDraft ? "Saving…" : "Save draft"}
           </button>
         </section>
