@@ -9,7 +9,7 @@
 
 | Command | Result |
 | --- | --- |
-| `python3 -m pytest -q` from `apps/api` | **155 passed** |
+| `python3 -m pytest -q` from `apps/api` | **157 passed** |
 | `python3 -m pytest -q tests/test_ai_isolation.py tests/test_ai_budgets.py tests/test_ai_eval_harness.py tests/test_ai_citations.py` | included in the 153 |
 
 Unexecuted: live Cursor isolation against a real agent process; production deploy; GitHub Actions on this SHA (recorded after CI reports). Do not treat those as passed.
@@ -25,7 +25,7 @@ Unexecuted: live Cursor isolation against a real agent process; production deplo
 | SFAI-002 | `docs/spec/ai/SFAI-002_EVAL_DESIGN.md`, `test_synthetic_eval_harness_passes_offline` |
 | SFAI-003 | `test_local_inference_benchmark_does_not_promote` |
 | SFAI-011 | `test_capability_routing_keeps_math_deterministic`; quantization deferred |
-| SFAI-012 | `test_usage_ledger_records_tokens`, `test_daily_request_cap_fail_closed`, `test_failed_reserved_ask_counts_toward_request_cap`, `test_completed_request_token_cap_is_enforced` |
+| SFAI-012 | `test_usage_ledger_records_tokens`, `test_daily_request_cap_fail_closed`, `test_failed_reserved_ask_counts_toward_request_cap`, `test_completed_request_token_cap_is_enforced`, `test_handwriting_cap_rejection_keeps_spent_tokens`, `test_summary_cap_rejection_discards_artifact` |
 
 ## Caps
 

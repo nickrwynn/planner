@@ -98,3 +98,83 @@ def test_completed_request_token_cap_is_enforced(client, db_session, monkeypatch
     usage = client.get("/ai/usage", headers=headers).json()
     assert usage["daily_tokens"] >= 5
     get_settings.cache_clear()
+
+
+def test_handwriting_cap_rejection_keeps_spent_tokens(client, db_session, monkeypatch):
+    user = _mk_user(db_session, "handwriting-cap@test.dev")
+    headers = {"X-User-Id": str(user.id)}
+    monkeypatch.setenv("AI_MAX_TOKENS_PER_REQUEST", "4")
+    get_settings.cache_clear()
+    monkeypatch.setattr("app.api.routes.ai.is_llm_configured", lambda: True)
+
+    class _Fake:
+        content = '{"text":"hello"}'
+        provider = "cursor"
+        model_name = "auto"
+        input_tokens = 3
+        output_tokens = 2
+        total_tokens = 5
+
+    monkeypatch.setattr("app.api.routes.ai.recognize_handwriting", lambda **kwargs: _Fake())
+    res = client.post(
+        "/ai/handwriting",
+        json={"image_base64": "aGVsbG8gd29ybGQ=", "mode": "text"},
+        headers=headers,
+    )
+    assert res.status_code == 429
+    usage = client.get("/ai/usage", headers=headers).json()
+    assert usage["daily_tokens"] >= 5
+    get_settings.cache_clear()
+
+
+def test_summary_cap_rejection_discards_artifact(client, db_session, monkeypatch):
+    user = _mk_user(db_session, "summary-cap@test.dev")
+    headers = {"X-User-Id": str(user.id)}
+    monkeypatch.setenv("AI_MAX_TOKENS_PER_REQUEST", "4")
+    get_settings.cache_clear()
+    monkeypatch.setattr("app.api.routes.ai.is_llm_configured", lambda: True)
+
+    class _Fake:
+        content = "summary"
+        provider = "cursor"
+        model_name = "auto"
+        input_tokens = 3
+        output_tokens = 2
+        total_tokens = 5
+
+    def _generate(db, **kwargs):
+        from app.ai.context import get_ai_context
+        from app.models.study_artifact import StudyArtifact
+
+        art = StudyArtifact(
+            user_id=kwargs["user_id"],
+            artifact_type="summary",
+            title="Over cap",
+            content_json={"sections": []},
+        )
+        db.add(art)
+        db.commit()
+        db.refresh(art)
+        ctx = get_ai_context()
+        if ctx is not None:
+            ctx.last_llm = _Fake()
+        return art
+
+    monkeypatch.setattr("app.api.routes.ai.generate_summary", _generate)
+    course = client.post("/courses", json={"name": "Cap Course"}, headers=headers).json()
+    resource = client.post(
+        "/resources",
+        json={"title": "Notes", "course_id": course["id"], "resource_type": "note"},
+        headers=headers,
+    ).json()
+    res = client.post(
+        "/ai/summaries",
+        json={"resource_ids": [resource["id"]], "title": "Over cap"},
+        headers=headers,
+    )
+    assert res.status_code == 429
+    listed = client.get("/ai/artifacts", headers=headers).json()
+    assert listed == []
+    usage = client.get("/ai/usage", headers=headers).json()
+    assert usage["daily_tokens"] >= 5
+    get_settings.cache_clear()

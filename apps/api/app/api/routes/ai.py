@@ -99,18 +99,23 @@ def _fail_reservation(
     except Exception:
         pass
     row = db.get(AIUsageLog, reservation.id) or reservation
-    total_tokens = getattr(llm, "total_tokens", None) if llm is not None else None
+    if llm is None and row.status in {"ok", "error", "fallback"}:
+        return
+    total_tokens = getattr(llm, "total_tokens", None) if llm is not None else row.total_tokens
+    input_tokens = getattr(llm, "input_tokens", None) if llm is not None else row.input_tokens
+    output_tokens = getattr(llm, "output_tokens", None) if llm is not None else row.output_tokens
+    cost = estimate_cost_usd(total_tokens=total_tokens) if total_tokens is not None else row.cost_usd
     finalize_ai_usage(
         db,
         row,
         status="error",
-        provider=provider,
-        model_name=model_name,
-        input_tokens=getattr(llm, "input_tokens", None) if llm is not None else None,
-        output_tokens=getattr(llm, "output_tokens", None) if llm is not None else None,
+        provider=provider or row.provider,
+        model_name=model_name or row.model_name,
+        input_tokens=input_tokens,
+        output_tokens=output_tokens,
         total_tokens=total_tokens,
-        cost_usd=estimate_cost_usd(total_tokens=total_tokens),
-        metadata_json=metadata_json,
+        cost_usd=cost,
+        metadata_json=metadata_json if metadata_json is not None else row.metadata_json,
     )
 
 
@@ -186,6 +191,18 @@ def _record_ai_usage(
     )
     db.add(log)
     db.commit()
+
+
+def _record_usage_or_discard_artifact(db: Session, art, **kwargs) -> None:
+    try:
+        _record_ai_usage(db, **kwargs)
+    except HTTPException:
+        if art is not None:
+            row = db.get(StudyArtifact, art.id)
+            if row is not None:
+                db.delete(row)
+                db.commit()
+        raise
 
 
 @router.get("/conversations", response_model=list[ConversationRead])
@@ -601,7 +618,9 @@ def handwriting(payload: HandwritingRequest, db: Session = Depends(get_db_from_r
             model_name=llm.model_name,
         )
     except HTTPException:
-        _fail_reservation(db, reservation)
+        row = db.get(AIUsageLog, reservation.id) if reservation is not None else None
+        if row is None or row.status == "reserved":
+            _fail_reservation(db, reservation)
         raise
     except Exception as exc:
         try:
@@ -736,8 +755,9 @@ def regenerate_artifact(
         _fail_reservation(db, reservation)
         raise
     if reservation is not None:
-        _record_ai_usage(
+        _record_usage_or_discard_artifact(
             db,
+            new_art,
             user_id=user.id,
             endpoint="/ai/artifacts/regenerate",
             status="ok",
@@ -836,8 +856,9 @@ def summaries(payload: GenerateBaseRequest, db: Session = Depends(get_db_from_re
         _fail_reservation(db, reservation)
         raise
     obj = art.content_json or {}
-    _record_ai_usage(
+    _record_usage_or_discard_artifact(
         db,
+        art,
         user_id=user.id,
         endpoint="/ai/summaries",
         status="ok",
@@ -883,8 +904,9 @@ def flashcards(payload: GenerateBaseRequest, db: Session = Depends(get_db_from_r
         _fail_reservation(db, reservation)
         raise
     obj = art.content_json or {}
-    _record_ai_usage(
+    _record_usage_or_discard_artifact(
         db,
+        art,
         user_id=user.id,
         endpoint="/ai/flashcards",
         status="ok",
@@ -930,8 +952,9 @@ def quizzes(payload: GenerateBaseRequest, db: Session = Depends(get_db_from_requ
         _fail_reservation(db, reservation)
         raise
     obj = art.content_json or {}
-    _record_ai_usage(
+    _record_usage_or_discard_artifact(
         db,
+        art,
         user_id=user.id,
         endpoint="/ai/quizzes",
         status="ok",
@@ -981,8 +1004,9 @@ def sample_problems(payload: GenerateBaseRequest, db: Session = Depends(get_db_f
         _fail_reservation(db, reservation)
         raise
     obj = art.content_json or {}
-    _record_ai_usage(
+    _record_usage_or_discard_artifact(
         db,
+        art,
         user_id=user.id,
         endpoint="/ai/sample-problems",
         status="ok",
