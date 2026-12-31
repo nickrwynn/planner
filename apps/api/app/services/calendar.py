@@ -220,6 +220,8 @@ def delete_block(db: Session, *, user: User, block: CalendarBlock) -> None:
 
 
 def add_dependency(db: Session, *, user: User, predecessor: UUID, successor: UUID) -> TaskDependency:
+    if predecessor == successor:
+        raise ValueError("a task cannot depend on itself")
     for task_id in (predecessor, successor):
         task = db.execute(select(Task).where(Task.id == task_id, Task.user_id == user.id)).scalar_one_or_none()
         if not task:
@@ -231,7 +233,7 @@ def add_dependency(db: Session, *, user: User, predecessor: UUID, successor: UUI
         db.commit()
     except IntegrityError as exc:
         db.rollback()
-        raise ValueError("dependency already exists") from exc
+        raise ValueError("dependency already exists or is invalid") from exc
     db.refresh(edge)
     bump_version(db, user=user, reason="add_dependency")
     return edge
@@ -561,59 +563,63 @@ def restore_snapshot(
     if expected_version is not None and expected_version != state.calendar_version:
         raise ValueError("STALE_PROPOSAL")
     snapshot_calendar(db, user=user, reason="pre_restore")
-    for block in list_blocks(db, user=user):
-        db.delete(block)
-    for dep in list(db.execute(select(TaskDependency).where(TaskDependency.user_id == user.id)).scalars()):
-        db.delete(dep)
-    db.commit()
     payload = snapshot.snapshot_json
-    if payload.get("timezone"):
-        state.timezone = payload["timezone"]
-    if payload.get("min_sleep_minutes") is not None:
-        state.min_sleep_minutes = int(payload["min_sleep_minutes"])
-    if payload.get("sleep_start_local"):
-        state.sleep_start_local = payload["sleep_start_local"]
-    if "preferences_json" in payload:
-        state.preferences_json = payload.get("preferences_json")
-    db.add(state)
-    for item in payload.get("blocks") or []:
-        db.add(
-            CalendarBlock(
-                user_id=user.id,
-                task_id=UUID(item["task_id"]) if item.get("task_id") else None,
-                kind=item["kind"],
-                title=item["title"],
-                start_at=datetime.fromisoformat(item["start_at"]),
-                end_at=datetime.fromisoformat(item["end_at"]),
-                timezone=item.get("timezone") or state.timezone,
-                locked=bool(item.get("locked")),
-                completed=bool(item.get("completed")),
-                splittable=bool(item.get("splittable", True)),
-                min_session_minutes=item.get("min_session_minutes"),
-                max_session_minutes=item.get("max_session_minutes"),
-                travel_minutes=int(item.get("travel_minutes") or 0),
-                setup_minutes=int(item.get("setup_minutes") or 0),
-                recovery_minutes=int(item.get("recovery_minutes") or 0),
-                remaining_effort_minutes=item.get("remaining_effort_minutes"),
-                estimated_minutes=item.get("estimated_minutes"),
-                actual_minutes=item.get("actual_minutes"),
-                priority=int(item.get("priority") or 0),
-                cognitive_load=int(item.get("cognitive_load") or 1),
-                recurrence_rule=item.get("recurrence_rule"),
-                external_calendar_id=item.get("external_calendar_id"),
-                external_event_id=item.get("external_event_id"),
-                source=item.get("source") or "native",
+    try:
+        for block in list_blocks(db, user=user):
+            db.delete(block)
+        for dep in list(db.execute(select(TaskDependency).where(TaskDependency.user_id == user.id)).scalars()):
+            db.delete(dep)
+        db.flush()
+        if payload.get("timezone"):
+            state.timezone = payload["timezone"]
+        if payload.get("min_sleep_minutes") is not None:
+            state.min_sleep_minutes = int(payload["min_sleep_minutes"])
+        if payload.get("sleep_start_local"):
+            state.sleep_start_local = payload["sleep_start_local"]
+        if "preferences_json" in payload:
+            state.preferences_json = payload.get("preferences_json")
+        db.add(state)
+        for item in payload.get("blocks") or []:
+            db.add(
+                CalendarBlock(
+                    user_id=user.id,
+                    task_id=UUID(item["task_id"]) if item.get("task_id") else None,
+                    kind=item["kind"],
+                    title=item["title"],
+                    start_at=datetime.fromisoformat(item["start_at"]),
+                    end_at=datetime.fromisoformat(item["end_at"]),
+                    timezone=item.get("timezone") or state.timezone,
+                    locked=bool(item.get("locked")),
+                    completed=bool(item.get("completed")),
+                    splittable=bool(item.get("splittable", True)),
+                    min_session_minutes=item.get("min_session_minutes"),
+                    max_session_minutes=item.get("max_session_minutes"),
+                    travel_minutes=int(item.get("travel_minutes") or 0),
+                    setup_minutes=int(item.get("setup_minutes") or 0),
+                    recovery_minutes=int(item.get("recovery_minutes") or 0),
+                    remaining_effort_minutes=item.get("remaining_effort_minutes"),
+                    estimated_minutes=item.get("estimated_minutes"),
+                    actual_minutes=item.get("actual_minutes"),
+                    priority=int(item.get("priority") or 0),
+                    cognitive_load=int(item.get("cognitive_load") or 1),
+                    recurrence_rule=item.get("recurrence_rule"),
+                    external_calendar_id=item.get("external_calendar_id"),
+                    external_event_id=item.get("external_event_id"),
+                    source=item.get("source") or "native",
+                )
             )
-        )
-    for dep in payload.get("dependencies") or []:
-        db.add(
-            TaskDependency(
-                user_id=user.id,
-                predecessor_task_id=UUID(dep["predecessor_task_id"]),
-                successor_task_id=UUID(dep["successor_task_id"]),
+        for dep in payload.get("dependencies") or []:
+            db.add(
+                TaskDependency(
+                    user_id=user.id,
+                    predecessor_task_id=UUID(dep["predecessor_task_id"]),
+                    successor_task_id=UUID(dep["successor_task_id"]),
+                )
             )
-        )
-    db.commit()
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
     return bump_version(db, user=user, reason="restore", detail={"snapshot_id": str(snapshot.id)})
 
 
