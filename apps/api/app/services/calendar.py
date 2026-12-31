@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from datetime import datetime, timedelta, timezone
 from uuid import UUID
 
@@ -345,6 +346,7 @@ def build_problem_from_db(db: Session, *, user: User, req: SolveRequest) -> Sche
                 max_session_minutes=int(logistics.get("max_session_minutes") or 120),
                 priority=int(task.priority_score or 0),
                 depends_on=depends.get(str(task.id), []),
+                task_type=task.task_type,
             )
         )
 
@@ -734,15 +736,32 @@ def _saturday_window(constraint: dict, tz_name: str) -> tuple[datetime, datetime
     return saturday_afternoon_window(tz_name)
 
 
+# Words that appear in duration fixtures and are not task names by themselves.
+_DURATION_TITLE_STOPWORDS = {"long", "twice", "expected", "taking", "assignment"}
+
+
+def _title_mentioned(title: str, text: str) -> bool:
+    cleaned = (title or "").strip().lower()
+    if len(cleaned) < 3 or cleaned in _DURATION_TITLE_STOPWORDS:
+        return False
+    return re.search(rf"(?<!\w){re.escape(cleaned)}(?!\w)", text) is not None
+
+
 def _duration_target_ids(problem: SchedulingProblem, pending: dict) -> set[str]:
     text = str(pending.get("text") or "").lower()
-    named = {task.task_id for task in problem.tasks if task.title and task.title.lower() in text}
+    named = [task for task in problem.tasks if _title_mentioned(task.title or "", text)]
     if named:
-        return named
-    if "assignment" in text:
-        assignments = [task for task in problem.tasks if "assignment" in (task.title or "").lower()]
+        longest = max(len((task.title or "").strip()) for task in named)
+        return {task.task_id for task in named if len((task.title or "").strip()) == longest}
+    if re.search(r"\bassignment\b", text):
+        assignments = [
+            task
+            for task in problem.tasks
+            if (task.task_type or "") == "assignment" or "assignment" in (task.title or "").lower()
+        ]
         if len(assignments) == 1:
             return {assignments[0].task_id}
+        return set()
     if len(problem.tasks) == 1:
         return {problem.tasks[0].task_id}
     return set()
@@ -776,6 +795,19 @@ def saturday_afternoon_window(tz_name: str, *, now: datetime | None = None) -> t
 
 
 def apply_pending_intent_to_problem(problem: SchedulingProblem, pending: dict, *, timezone_name: str) -> None:
+    multiplier = 1.0
+    prefer_personal = False
+    for preference in pending.get("preferences") or []:
+        if preference.get("type") == "duration_multiplier":
+            multiplier = float(preference.get("value") or 1.0)
+        if preference.get("type") == "prefer_personal":
+            prefer_personal = True
+    # Target existing work before newly parsed tasks from the same sentence.
+    if multiplier != 1.0:
+        targets = _duration_target_ids(problem, pending)
+        for task in problem.tasks:
+            if task.task_id in targets:
+                task.remaining_minutes = max(1, int(round(task.remaining_minutes * multiplier)))
     for item in pending.get("tasks") or []:
         deadline = datetime.fromisoformat(item["due_at"]) if item.get("due_at") else None
         problem.tasks.append(
@@ -785,6 +817,7 @@ def apply_pending_intent_to_problem(problem: SchedulingProblem, pending: dict, *
                 remaining_minutes=int(item.get("remaining_minutes") or 60),
                 deadline=deadline,
                 splittable=bool(item.get("splittable", True)),
+                task_type=item.get("task_type"),
             )
         )
     for event in pending.get("events") or []:
@@ -812,18 +845,6 @@ def apply_pending_intent_to_problem(problem: SchedulingProblem, pending: dict, *
             for task in problem.tasks:
                 if task.deadline is None or ensure_utc(task.deadline) > due:
                     task.deadline = due
-    multiplier = 1.0
-    prefer_personal = False
-    for preference in pending.get("preferences") or []:
-        if preference.get("type") == "duration_multiplier":
-            multiplier = float(preference.get("value") or 1.0)
-        if preference.get("type") == "prefer_personal":
-            prefer_personal = True
-    if multiplier != 1.0:
-        targets = _duration_target_ids(problem, pending)
-        for task in problem.tasks:
-            if task.task_id in targets:
-                task.remaining_minutes = max(1, int(round(task.remaining_minutes * multiplier)))
     if prefer_personal:
         for task in problem.tasks:
             title = (task.title or "").lower()

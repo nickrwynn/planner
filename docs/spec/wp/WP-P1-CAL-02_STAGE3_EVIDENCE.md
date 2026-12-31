@@ -8,8 +8,8 @@
 
 | Command | Result |
 | --- | --- |
-| `python3 -m pytest -q` from `apps/api` | **207 passed** |
-| `python3 -m pytest -q tests/test_calendar_intent.py tests/test_calendar_alternatives.py` | **16 passed** |
+| `python3 -m pytest -q` from `apps/api` | **210 passed** |
+| `python3 -m pytest -q tests/test_calendar_intent.py tests/test_calendar_alternatives.py` | **19 passed** |
 | `pnpm --filter @planner/web typecheck` | pass |
 | `pnpm --filter @planner/web lint` | pass (pre-existing hook warnings only) |
 
@@ -26,6 +26,7 @@ Playwright `e2e/calendar-assistant.spec.ts` was added and not executed on this V
 - Approved work sessions are loaded from `/calendar/blocks` onto the month grid and day timeline.
 - Failed approval rolls back intent tasks, events, and Saturday blocks with the schedule write.
 - A sleep request cannot lower an existing minimum, a duration multiplier does not double unrelated tasks, and a parsed today scope stays inside the local day.
+- An unnamed assignment request doubles the single assignment-typed task, incidental titles are not treated as the referenced work, and newly parsed tasks from the same sentence are not doubled.
 - The Saturday window used for a draft is stored on that draft and reused at approval.
 
 ## Limitations

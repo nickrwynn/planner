@@ -55,6 +55,7 @@ class SchedulableTask:
     optional: bool = False
     depends_on: list[str] = field(default_factory=list)
     earliest_start: datetime | None = None
+    task_type: str | None = None
 
 
 @dataclass

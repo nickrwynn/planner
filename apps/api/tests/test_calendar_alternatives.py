@@ -206,12 +206,83 @@ def test_duration_multiplier_does_not_double_unrelated_tasks(client):
         assert minutes.get("Lab report", 0) <= 60
 
 
+def _session_minutes(alternatives: list[dict]) -> dict[str, int]:
+    minutes: dict[str, int] = {}
+    for session in alternatives[0]["sessions"]:
+        if session.get("task_id"):
+            minutes[session["title"]] = minutes.get(session["title"], 0) + int(
+                (datetime.fromisoformat(session["end"]) - datetime.fromisoformat(session["start"])).total_seconds() // 60
+            )
+    return minutes
+
+
+def test_unnamed_assignment_duration_uses_task_type(client):
+    client.post("/tasks", json={"title": "Essay", "estimated_minutes": 60, "task_type": "assignment"})
+    client.post("/tasks", json={"title": "Chapter notes", "estimated_minutes": 60, "task_type": "reading"})
+    res = client.post(
+        "/calendar/alternatives",
+        json={
+            "horizon_start": "2026-04-06T08:00:00+00:00",
+            "horizon_end": "2026-04-08T20:00:00+00:00",
+            "text": "My assignment is taking twice as long as expected.",
+            "scope": "week",
+        },
+    )
+    assert res.status_code == 200
+    body = res.json()
+    assert body["count"] >= 1
+    minutes = _session_minutes(body["alternatives"])
+    assert minutes.get("Essay", 0) >= 120
+    assert minutes.get("Chapter notes", 0) <= 60
+
+
+def test_duration_matching_ignores_incidental_titles(client):
+    client.post("/tasks", json={"title": "long", "estimated_minutes": 60, "task_type": "other"})
+    client.post("/tasks", json={"title": "Expected", "estimated_minutes": 60, "task_type": "other"})
+    client.post("/tasks", json={"title": "Essay", "estimated_minutes": 60, "task_type": "assignment"})
+    res = client.post(
+        "/calendar/alternatives",
+        json={
+            "horizon_start": "2026-04-06T08:00:00+00:00",
+            "horizon_end": "2026-04-08T20:00:00+00:00",
+            "text": "My assignment is taking twice as long as expected.",
+            "scope": "week",
+        },
+    )
+    assert res.status_code == 200
+    body = res.json()
+    assert body["count"] >= 1
+    minutes = _session_minutes(body["alternatives"])
+    assert minutes.get("long", 0) <= 60
+    assert minutes.get("Expected", 0) <= 60
+    assert minutes.get("Essay", 0) >= 120
+
+
+def test_parsed_tasks_do_not_capture_duration_multiplier(client):
+    client.post("/tasks", json={"title": "Essay", "estimated_minutes": 60, "task_type": "assignment"})
+    res = client.post(
+        "/calendar/alternatives",
+        json={
+            "horizon_start": "2026-04-06T08:00:00+00:00",
+            "horizon_end": "2026-04-12T20:00:00+00:00",
+            "text": "My assignment is taking twice as long as expected. I want to study programming six hours per week.",
+            "scope": "week",
+        },
+    )
+    assert res.status_code == 200
+    body = res.json()
+    assert body["count"] >= 1
+    minutes = _session_minutes(body["alternatives"])
+    assert minutes.get("Essay", 0) >= 120
+    assert minutes.get("Study programming", 0) <= 360
+
+
 def test_parsed_today_scope_overrides_week_button(client):
     res = client.post(
         "/calendar/alternatives",
         json={
-            "horizon_start": datetime.now(UTC).isoformat(),
-            "horizon_end": (datetime.now(UTC) + timedelta(days=7)).isoformat(),
+            "horizon_start": "2026-04-06T08:00:00+00:00",
+            "horizon_end": "2026-04-13T08:00:00+00:00",
             "text": "Clear my evening without missing any deadlines. I want to study programming six hours per week.",
             "scope": "week",
         },
