@@ -5,7 +5,11 @@ import hashlib
 import hmac
 import os
 
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+
 from app.core.config import get_settings
+
+_V2_PREFIX = "v2:"
 
 
 def _derive_key(raw: str) -> bytes:
@@ -35,7 +39,7 @@ def _legacy_secrets() -> list[str]:
     return values
 
 
-def _crypt(data: bytes, key: bytes, nonce: bytes) -> bytes:
+def _legacy_crypt(data: bytes, key: bytes, nonce: bytes) -> bytes:
     stream = bytearray()
     counter = 0
     while len(stream) < len(data):
@@ -45,16 +49,22 @@ def _crypt(data: bytes, key: bytes, nonce: bytes) -> bytes:
 
 
 def encrypt_secret(plaintext: str) -> str:
-    """Encrypt a short secret for at-rest storage."""
+    """Encrypt a short secret with AES-GCM."""
     key = _derive_key(_primary_secret())
-    data = plaintext.encode("utf-8")
-    nonce = os.urandom(16)
-    cipher = _crypt(data, key, nonce)
-    mac = hmac.new(key, nonce + cipher, hashlib.sha256).digest()
-    return base64.urlsafe_b64encode(nonce + mac + cipher).decode("ascii")
+    nonce = os.urandom(12)
+    cipher = AESGCM(key).encrypt(nonce, plaintext.encode("utf-8"), None)
+    return _V2_PREFIX + base64.urlsafe_b64encode(nonce + cipher).decode("ascii")
 
 
-def _decrypt_with_key(token: str, key: bytes) -> str:
+def _decrypt_v2(token: str, key: bytes) -> str:
+    raw = base64.urlsafe_b64decode(token[len(_V2_PREFIX) :].encode("ascii"))
+    if len(raw) < 13:
+        raise ValueError("Invalid encrypted token")
+    nonce, cipher = raw[:12], raw[12:]
+    return AESGCM(key).decrypt(nonce, cipher, None).decode("utf-8")
+
+
+def _decrypt_legacy(token: str, key: bytes) -> str:
     raw = base64.urlsafe_b64decode(token.encode("ascii"))
     if len(raw) < 48:
         raise ValueError("Invalid encrypted token")
@@ -62,14 +72,17 @@ def _decrypt_with_key(token: str, key: bytes) -> str:
     expected = hmac.new(key, nonce + cipher, hashlib.sha256).digest()
     if not hmac.compare_digest(mac, expected):
         raise ValueError("Invalid encrypted token MAC")
-    return _crypt(cipher, key, nonce).decode("utf-8")
+    return _legacy_crypt(cipher, key, nonce).decode("utf-8")
 
 
 def decrypt_secret(token: str) -> str:
     last_error: Exception | None = None
     for raw in _legacy_secrets():
+        key = _derive_key(raw)
         try:
-            return _decrypt_with_key(token, _derive_key(raw))
+            if str(token).startswith(_V2_PREFIX):
+                return _decrypt_v2(token, key)
+            return _decrypt_legacy(token, key)
         except Exception as exc:  # noqa: BLE001
             last_error = exc
     raise ValueError("Invalid encrypted token") from last_error

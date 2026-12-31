@@ -5,11 +5,48 @@ from urllib.parse import urljoin, urlparse
 
 import httpx
 
+from app.core.config import get_settings
+
 
 class CanvasAPIError(RuntimeError):
     def __init__(self, message: str, *, status_code: int | None = None):
         super().__init__(message)
         self.status_code = status_code
+
+
+def _allowed_canvas_hosts() -> list[str]:
+    settings = get_settings()
+    raw = str(getattr(settings, "canvas_allowed_hosts", "") or "canvas.tamu.edu,.instructure.com")
+    return [part.strip().lower() for part in raw.split(",") if part.strip()]
+
+
+def canvas_host_allowed(host: str) -> bool:
+    hostname = (host or "").split(":")[0].strip().lower().rstrip(".")
+    if not hostname:
+        return False
+    for allowed in _allowed_canvas_hosts():
+        if allowed.startswith("."):
+            if hostname.endswith(allowed) or hostname == allowed[1:]:
+                return True
+        elif hostname == allowed:
+            return True
+    return False
+
+
+def assert_canvas_url_allowed(url: str, *, base_url: str | None = None) -> str:
+    parsed = urlparse(url)
+    if parsed.scheme not in {"http", "https"} or not parsed.netloc:
+        raise CanvasAPIError("Canvas URL must be a valid http(s) URL")
+    settings = get_settings()
+    if settings.is_production_profile() and parsed.scheme != "https":
+        raise CanvasAPIError("Canvas URL must use HTTPS in production")
+    if not canvas_host_allowed(parsed.hostname or ""):
+        raise CanvasAPIError("Canvas host is not on the allowlist")
+    if base_url:
+        base = urlparse(base_url)
+        if parsed.scheme != base.scheme or parsed.netloc.lower() != base.netloc.lower():
+            raise CanvasAPIError("Canvas URL must stay on the connected Canvas origin")
+    return url
 
 
 def normalize_canvas_base_url(base_url: str) -> str:
@@ -21,7 +58,9 @@ def normalize_canvas_base_url(base_url: str) -> str:
     parsed = urlparse(raw)
     if parsed.scheme not in {"http", "https"} or not parsed.netloc:
         raise CanvasAPIError("Canvas base URL must be a valid http(s) URL")
-    return f"{parsed.scheme}://{parsed.netloc}"
+    normalized = f"{parsed.scheme}://{parsed.netloc}"
+    assert_canvas_url_allowed(normalized)
+    return normalized
 
 
 def normalize_session_cookie(raw: str) -> str:
@@ -73,10 +112,34 @@ class CanvasClient:
     def _url(self, path: str) -> str:
         return urljoin(f"{self.base_url}/", path.lstrip("/"))
 
+    def _request(self, client: httpx.Client, method: str, url: str, **kwargs) -> httpx.Response:
+        current = url
+        headers = dict(kwargs.pop("headers", self._headers()))
+        for _ in range(5):
+            assert_canvas_url_allowed(current, base_url=self.base_url)
+            res = client.request(method, current, headers=headers, **kwargs)
+            if res.status_code not in {301, 302, 303, 307, 308}:
+                return res
+            location = res.headers.get("Location") or res.headers.get("location")
+            if not location:
+                return res
+            nxt = urljoin(current, location)
+            assert_canvas_url_allowed(nxt)
+            next_parsed = urlparse(nxt)
+            base_parsed = urlparse(self.base_url)
+            if next_parsed.netloc.lower() != base_parsed.netloc.lower():
+                headers = {k: v for k, v in headers.items() if k.lower() not in {"authorization", "cookie"}}
+            current = nxt
+            method = "GET"
+            kwargs.pop("params", None)
+        raise CanvasAPIError("Canvas request exceeded redirect limit")
+
     def get_json(self, path: str, *, params: dict[str, Any] | None = None) -> Any:
         try:
-            with httpx.Client(timeout=self.timeout, follow_redirects=True) as client:
-                res = client.get(self._url(path), headers=self._headers(), params=params)
+            with httpx.Client(timeout=self.timeout, follow_redirects=False) as client:
+                res = self._request(client, "GET", self._url(path), params=params)
+        except CanvasAPIError:
+            raise
         except httpx.HTTPError as exc:
             raise CanvasAPIError(f"Canvas request failed: {exc}") from exc
         if res.status_code >= 400:
@@ -92,9 +155,15 @@ class CanvasClient:
         next_params.setdefault("per_page", 100)
         url = self._url(path)
         try:
-            with httpx.Client(timeout=self.timeout, follow_redirects=True) as client:
+            with httpx.Client(timeout=self.timeout, follow_redirects=False) as client:
                 while url:
-                    res = client.get(url, headers=self._headers(), params=next_params if url == self._url(path) else None)
+                    assert_canvas_url_allowed(url, base_url=self.base_url)
+                    res = self._request(
+                        client,
+                        "GET",
+                        url,
+                        params=next_params if url == self._url(path) else None,
+                    )
                     if res.status_code >= 400:
                         detail = res.text[:300] if res.text else res.reason_phrase
                         raise CanvasAPIError(
@@ -106,6 +175,8 @@ class CanvasClient:
                         items.extend([x for x in payload if isinstance(x, dict)])
                     link = res.headers.get("Link") or res.headers.get("link") or ""
                     url = _next_link(link)
+                    if url:
+                        assert_canvas_url_allowed(url, base_url=self.base_url)
                     next_params = None
         except httpx.HTTPError as exc:
             raise CanvasAPIError(f"Canvas request failed: {exc}") from exc
@@ -166,9 +237,30 @@ class CanvasClient:
     def download_bytes(self, url: str, *, max_bytes: int = 20 * 1024 * 1024) -> bytes:
         if not url:
             raise CanvasAPIError("Missing download URL")
+        assert_canvas_url_allowed(url)
         try:
-            with httpx.Client(timeout=60.0, follow_redirects=True) as client:
-                with client.stream("GET", url, headers=self._headers()) as res:
+            with httpx.Client(timeout=60.0, follow_redirects=False) as client:
+                current = url
+                headers = self._headers()
+                res = None
+                for _ in range(5):
+                    assert_canvas_url_allowed(current)
+                    req = client.build_request("GET", current, headers=headers)
+                    res = client.send(req, stream=True)
+                    if res.status_code not in {301, 302, 303, 307, 308}:
+                        break
+                    location = res.headers.get("Location") or res.headers.get("location")
+                    res.close()
+                    if not location:
+                        raise CanvasAPIError("Canvas download redirect missing Location")
+                    nxt = urljoin(current, location)
+                    assert_canvas_url_allowed(nxt)
+                    if urlparse(nxt).netloc.lower() != urlparse(self.base_url).netloc.lower():
+                        headers = {k: v for k, v in headers.items() if k.lower() not in {"authorization", "cookie"}}
+                    current = nxt
+                if res is None:
+                    raise CanvasAPIError("Canvas download failed")
+                with res:
                     if res.status_code >= 400:
                         detail = res.read()[:200]
                         raise CanvasAPIError(
