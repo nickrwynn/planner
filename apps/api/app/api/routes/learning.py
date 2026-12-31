@@ -127,3 +127,10 @@ def add_observation(
 @router.get("/methods/effectiveness")
 def effectiveness(db: Session = Depends(get_db_from_request), user=Depends(get_current_user)):
     return {"methods": learning_service.effectiveness_report(db, user=user)}
+
+
+@router.get("/demand")
+def demand(db: Session = Depends(get_db_from_request), user=Depends(get_current_user)):
+    from app.learning.demand import learning_demand
+
+    return learning_demand(db, user=user, mastery_aware=False)
