@@ -1,3 +1,3 @@
 # WP-P2-INT-02 Stage 3 evidence
 
-Local `python3 -m pytest -q tests/test_learning_demand.py tests/test_learning_intelligence.py` passed (7 tests). Demand is read-only. Non-work planner items are excluded, StudyFlow run stages map onto the six declared stages, and an in-progress run is not counted again when a matching StudyFlow calendar task already exists. CI not claimed.
+Local `python3 -m pytest -q` → **231 passed**. Demand is read-only. Non-work planner items are excluded, untouched StudyFlow runs are omitted, sample problems map to Application, unfinished excerpts are found regardless of newest-first order, and an excerpt-specific calendar task does not hide the rest of the run. CI not claimed.
