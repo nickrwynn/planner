@@ -7,7 +7,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.models.learning import LearnerState
-from app.models.study_flow import StudyFlowRun
+from app.models.study_flow import StudyFlow, StudyFlowRun
 from app.models.task import Task
 from app.models.user import User
 
@@ -21,6 +21,36 @@ STAGES = [
     "retention_transfer",
 ]
 
+# Planner rows stored as tasks that are not schedulable learning work.
+NON_WORK_KINDS = {"event", "note", "focus"}
+
+# Current StudyFlow runs use excerpt-step keys; map them onto the six declared stages.
+STEP_TO_STAGE = {
+    "read": "acquisition",
+    "highlight_ask": "comprehension",
+    "summarize": "consolidation",
+    "review": "retention_transfer",
+}
+
+
+def _task_kind(task: Task) -> str:
+    logistics = task.logistics_json or {}
+    return str(logistics.get("kind") or "")
+
+
+def _studyflow_task_covers_run(task: Task, run: StudyFlowRun, flow: StudyFlow | None) -> bool:
+    if _task_kind(task) != "studyflow":
+        return False
+    logistics = task.logistics_json or {}
+    resource_id = logistics.get("resource_id")
+    course_id = logistics.get("course_id")
+    if run.resource_id and resource_id and str(resource_id) == str(run.resource_id):
+        return True
+    if flow and course_id and str(course_id) == str(flow.course_id):
+        if not resource_id or not run.resource_id or str(resource_id) == str(run.resource_id):
+            return True
+    return False
+
 
 def learning_demand(db: Session, *, user: User, mastery_aware: bool = False) -> dict[str, Any]:
     tasks = list(db.execute(select(Task).where(Task.user_id == user.id, Task.status != "done")).scalars())
@@ -29,8 +59,16 @@ def learning_demand(db: Session, *, user: User, mastery_aware: bool = False) -> 
             select(StudyFlowRun).where(StudyFlowRun.user_id == user.id, StudyFlowRun.status == "in_progress")
         ).scalars()
     )
+    flows = {
+        flow.id: flow
+        for flow in db.execute(select(StudyFlow).where(StudyFlow.user_id == user.id)).scalars()
+    }
     items: list[dict[str, Any]] = []
+    work_tasks: list[Task] = []
     for task in tasks:
+        if _task_kind(task) in NON_WORK_KINDS:
+            continue
+        work_tasks.append(task)
         minutes = task.estimated_minutes if task.estimated_minutes is not None else 60
         items.append(
             {
@@ -44,15 +82,20 @@ def learning_demand(db: Session, *, user: User, mastery_aware: bool = False) -> 
             }
         )
     for run in runs:
+        flow = flows.get(run.flow_id)
+        if any(_studyflow_task_covers_run(task, run, flow) for task in work_tasks):
+            continue
+        step_key = run.current_step_key
         items.append(
             {
                 "kind": "studyflow_run",
                 "run_id": str(run.id),
-                "title": f"StudyFlow {run.current_step_key}",
+                "title": f"StudyFlow {step_key}",
                 "estimated_minutes": 45,
                 "due_at": None,
                 "exam": False,
-                "stage": run.current_step_key,
+                "stage": STEP_TO_STAGE.get(step_key, "orientation"),
+                "step_key": step_key,
                 "stages_need_not_share_one_sitting": True,
             }
         )
