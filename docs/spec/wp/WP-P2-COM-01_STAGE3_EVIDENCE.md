@@ -2,7 +2,7 @@
 
 **Package:** Billing, entitlements, usage accounting  
 **Branch:** `cursor/wp-p2-com-01-172b`  
-**Baseline:** `c3410a75b30fde14db9e4fcf339b0b45d766e95f`  
+**Baseline:** `32f4a1924dfd6b2855087389fc3762c670462d81`  
 **Plan:** [`WP-P2-COM-01_STAGE1_PLAN.md`](WP-P2-COM-01_STAGE1_PLAN.md)  
 **Date:** 2026-12-31
 
@@ -12,7 +12,7 @@ Implementation commit before this evidence SHA stamp: `3e0e4bfc2f3b798fde8680941
 
 | Command | Result |
 | --- | --- |
-| `python3 -m pytest -q` in `apps/api` | **191 passed** |
+| `python3 -m pytest -q` in `apps/api` | **199 passed** |
 | `python3 scripts/check_migrations.py` in `apps/api` | Migration integrity OK (26 files) |
 | `python3 ../../scripts/check_web_api_contracts.py` from `apps/api` | Web/API contract check OK |
 | `pnpm lint` | passed (existing hook warnings only) |
@@ -35,7 +35,7 @@ Implementation commit before this evidence SHA stamp: `3e0e4bfc2f3b798fde8680941
 | T-AI-002 usage remaining reported | passed |
 | T-AI-002b free-tier AI cap returns 402 | passed |
 | T-COM-009 bearer required for entitlements | passed |
-| Existing API tests | 191 passed; none skipped or deleted |
+| Existing API tests | 199 passed; none skipped or deleted |
 
 ## Local UI notes
 
