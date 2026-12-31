@@ -142,6 +142,26 @@ def test_ics_date_only_assignment_and_cancelled_and_reimport(client):
     assert revised["due_at"].startswith("2026-04-13T04:59:00")
 
 
+def test_yearly_ics_recurrence_keeps_later_years(client):
+    feed = (
+        "BEGIN:VCALENDAR\n"
+        "BEGIN:VEVENT\n"
+        "UID:yearly-review\n"
+        "SUMMARY:Annual review\n"
+        "DTSTART;TZID=America/Chicago:20260408T090000\n"
+        "DTEND;TZID=America/Chicago:20260408T100000\n"
+        "RRULE:FREQ=YEARLY;COUNT=3\n"
+        "END:VEVENT\n"
+        "END:VCALENDAR\n"
+    )
+    res = client.post("/integrations/calendar/ics", json={"ics_text": feed, "source": "canvas_ical"})
+    assert res.status_code == 200
+    blocks = [b for b in client.get("/calendar/blocks").json() if b["title"] == "Annual review"]
+    assert len(blocks) == 3
+    years = sorted(b["start_at"][:4] for b in blocks)
+    assert years == ["2026", "2027", "2028"]
+
+
 def test_grade_forecast_requires_actual_scores(client):
     missing = client.post("/courses/grade-forecast", json={"scores": []}).json()
     assert missing["available"] is False

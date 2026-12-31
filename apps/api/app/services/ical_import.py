@@ -171,6 +171,34 @@ def _expand_monthly(event: dict, tz_name: str, horizon_end: datetime) -> list[di
     return out or [event]
 
 
+def _expand_yearly(event: dict, tz_name: str) -> list[dict]:
+    start = event["start_at"]
+    end = event["end_at"]
+    duration = end - start
+    tz = _tz(tz_name, "UTC")
+    local = start.astimezone(tz)
+    out = []
+    count = 5
+    for part in str(event.get("rrule") or "").upper().split(";"):
+        if part.startswith("COUNT="):
+            try:
+                count = max(1, min(5, int(part.split("=", 1)[1])))
+            except ValueError:
+                count = 5
+    for offset in range(count):
+        try:
+            occ_local = local.replace(year=local.year + offset)
+        except ValueError:
+            continue
+        occ_start = occ_local.astimezone(timezone.utc)
+        item = dict(event)
+        item["start_at"] = occ_start
+        item["end_at"] = occ_start + duration
+        item["occurrence_id"] = f"{event['uid']}:{occ_start.isoformat()}"
+        out.append(item)
+    return out or [event]
+
+
 def _expand_event(event: dict, default_tz: str) -> list[dict]:
     if str(event.get("status") or "") == "CANCELLED":
         return []
@@ -188,6 +216,8 @@ def _expand_event(event: dict, default_tz: str) -> list[dict]:
     try:
         if "FREQ=MONTHLY" in rule.upper():
             expanded = _expand_monthly(event, tz_name, horizon_end)
+        elif "FREQ=YEARLY" in rule.upper():
+            expanded = _expand_yearly(event, tz_name)
         else:
             occurrences = expand_recurrence(
                 Interval(start=start, end=end, title=event["title"], kind="event"),
