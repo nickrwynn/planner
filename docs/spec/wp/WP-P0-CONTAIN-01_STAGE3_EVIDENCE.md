@@ -1,6 +1,6 @@
 # WP-P0-CONTAIN-01 Stage 3 evidence
 
-**Status:** Stage 2 implemented. Local API evidence recorded. CI candidate evidence is pending rebase onto `main` after WP-P0-CI-01 merges. Production remains **NO_GO**.  
+**Status:** Stage 2 implemented and rebased onto `main` at `a4c17f4` after WP-P0-CI-01 merged. Local API evidence recorded. Required CI on the rebased SHA is pending. Production remains **NO_GO**.  
 **Plan:** [`WP-P0-CONTAIN-01_STAGE1_PLAN.md`](WP-P0-CONTAIN-01_STAGE1_PLAN.md)  
 **Owner runbook (not executed):** [`WP-P0-CONTAIN-01_OWNER_RUNBOOK.md`](WP-P0-CONTAIN-01_OWNER_RUNBOOK.md)
 
@@ -53,8 +53,8 @@ Environment: this agent VM, Python 3.12, `apps/api` working directory. Docker is
 | Command | Result |
 | --- | --- |
 | `python3 -m pytest -q tests/test_contain_compose.py tests/test_startup_config.py tests/test_auth_register_login.py` | 20 passed |
-| `python3 -m pytest --collect-only -q` | 152 tests collected |
-| `python3 -m pytest -q` | 152 passed |
+| `python3 -m pytest --collect-only -q` | 152 tests collected after rebase onto `a4c17f4` |
+| `python3 -m pytest -q` | 152 passed after rebase onto `a4c17f4` |
 | Bugbot Compose-path finding | Confirmed: container `/app/tests` cannot use `parents[3]`. Finder now walks parents and reads the read-only Compose mount at `/app/docker-compose.yml`. Local suite still 152 passed. |
 
 Baseline collect count on the pre-change tree was 145 in the CI-01 plan. This package adds 7 tests: 3 Compose contract tests and 4 production-storage tests. Existing claim-on-register coverage remains.
