@@ -7,6 +7,16 @@ export type AuthUser = {
   name?: string | null;
 };
 
+let sessionGeneration = 0;
+
+export function getSessionGeneration(): number {
+  return sessionGeneration;
+}
+
+function bumpSessionGeneration() {
+  sessionGeneration += 1;
+}
+
 export function getStoredAccessToken(): string | null {
   if (typeof window === "undefined") return null;
   try {
@@ -30,7 +40,16 @@ export function getStoredAuthUser(): AuthUser | null {
 export function setAuthSession(accessToken: string, user: AuthUser) {
   localStorage.setItem(TOKEN_KEY, accessToken);
   localStorage.setItem(USER_KEY, JSON.stringify(user));
+  bumpSessionGeneration();
   window.dispatchEvent(new Event("aos-auth-changed"));
+}
+
+export function updateStoredAuthUser(user: AuthUser) {
+  try {
+    localStorage.setItem(USER_KEY, JSON.stringify(user));
+  } catch {
+    // ignore
+  }
 }
 
 export function clearAuthSession() {
@@ -40,6 +59,7 @@ export function clearAuthSession() {
   } catch {
     // ignore
   }
+  bumpSessionGeneration();
   if (typeof window !== "undefined") {
     window.dispatchEvent(new Event("aos-auth-changed"));
   }

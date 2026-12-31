@@ -8,6 +8,7 @@
     "lint": "next lint",
     "typecheck": "tsc --noEmit",
     "test": "pnpm run lint && pnpm run typecheck",
+    "test:session": "node --experimental-strip-types scripts/test-session.mjs",
     "test:e2e": "playwright test --project=dev",
     "test:e2e:bearer": "playwright test --project=bearer",
     "test:e2e:ipad": "playwright test e2e/ipad-web-smoke.spec.ts --project=dev",
