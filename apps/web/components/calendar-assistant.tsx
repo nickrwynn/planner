@@ -57,6 +57,7 @@ export function CalendarAssistant({ onCommitted }: { onCommitted?: () => void })
         assumptions?: string[];
         clarification_needed?: boolean;
         clarification_questions?: string[];
+        scope?: string | null;
       }>("/calendar/intent", { text });
       setAssumptions(intent.assumptions || []);
       const needsClarification = Boolean(intent.clarification_needed);
@@ -67,10 +68,12 @@ export function CalendarAssistant({ onCommitted }: { onCommitted?: () => void })
         setMessage("Answer the clarification before generating a schedule.");
         return;
       }
+      const parsedScope = SCOPES.some((item) => item.id === intent.scope) ? (intent.scope as typeof scope) : scope;
+      if (parsedScope !== scope) setScope(parsedScope);
       const generated = await apiPost<AlternativesResponse>("/calendar/alternatives", {
-        ...horizon(scope),
+        ...horizon(parsedScope),
         text,
-        scope,
+        scope: parsedScope,
       });
       setAlternatives(generated.alternatives || []);
       setMessage(generated.message || null);

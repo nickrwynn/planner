@@ -160,6 +160,120 @@ def test_thursday_deadline_caps_intent_sessions(client):
             assert datetime.fromisoformat(session["end"]) <= deadline
 
 
+def test_sleep_request_does_not_lower_existing_minimum(client):
+    patched = client.patch("/calendar/state", json={"min_sleep_minutes": 540})
+    assert patched.status_code == 200
+    res = client.post(
+        "/calendar/alternatives",
+        json={
+            "horizon_start": "2026-04-06T12:00:00+00:00",
+            "horizon_end": "2026-04-08T12:00:00+00:00",
+            "text": "I need eight hours of sleep.",
+            "scope": "week",
+        },
+    )
+    assert res.status_code == 200
+    assert client.get("/calendar/state").json()["min_sleep_minutes"] == 540
+    proposal_id = res.json()["alternatives"][0]["id"]
+    approved = client.post(f"/calendar/proposals/{proposal_id}/approve")
+    assert approved.status_code == 200
+    assert client.get("/calendar/state").json()["min_sleep_minutes"] == 540
+
+
+def test_duration_multiplier_does_not_double_unrelated_tasks(client):
+    client.post("/tasks", json={"title": "Essay", "estimated_minutes": 60, "task_type": "assignment"})
+    client.post("/tasks", json={"title": "Lab report", "estimated_minutes": 60, "task_type": "assignment"})
+    res = client.post(
+        "/calendar/alternatives",
+        json={
+            "horizon_start": "2026-04-06T08:00:00+00:00",
+            "horizon_end": "2026-04-08T20:00:00+00:00",
+            "text": "My assignment is taking twice as long as expected.",
+            "scope": "week",
+        },
+    )
+    assert res.status_code == 200
+    body = res.json()
+    assert body["count"] >= 1
+    for alt in body["alternatives"]:
+        minutes = {}
+        for session in alt["sessions"]:
+            if session.get("task_id"):
+                minutes[session["title"]] = minutes.get(session["title"], 0) + int(
+                    (datetime.fromisoformat(session["end"]) - datetime.fromisoformat(session["start"])).total_seconds() // 60
+                )
+        assert minutes.get("Essay", 0) <= 60
+        assert minutes.get("Lab report", 0) <= 60
+
+
+def test_parsed_today_scope_overrides_week_button(client):
+    res = client.post(
+        "/calendar/alternatives",
+        json={
+            "horizon_start": datetime.now(UTC).isoformat(),
+            "horizon_end": (datetime.now(UTC) + timedelta(days=7)).isoformat(),
+            "text": "Clear my evening without missing any deadlines. I want to study programming six hours per week.",
+            "scope": "week",
+        },
+    )
+    assert res.status_code == 200
+    body = res.json()
+    assert body["count"] >= 1
+    proposal = client.get(f"/calendar/proposals/{body['alternatives'][0]['id']}").json()
+    assert proposal["payload"]["pending_intent"]["scope"] == "today"
+    day_end = datetime.fromisoformat(proposal["payload"]["horizon_end"])
+    for session in body["alternatives"][0]["sessions"]:
+        assert datetime.fromisoformat(session["end"]) <= day_end
+
+
+def test_saturday_window_is_stored_on_the_draft(client):
+    res = client.post(
+        "/calendar/alternatives",
+        json={
+            "horizon_start": "2026-04-06T12:00:00+00:00",
+            "horizon_end": "2026-04-12T12:00:00+00:00",
+            "text": "Keep Saturday afternoon free. I want to study programming six hours per week.",
+            "scope": "week",
+        },
+    )
+    assert res.status_code == 200
+    payload = client.get(f"/calendar/proposals/{res.json()['alternatives'][0]['id']}").json()["payload"]
+    saturday = next(item for item in payload["pending_intent"]["constraints"] if item["type"] == "keep_free")
+    assert saturday["start_at"]
+    assert saturday["end_at"]
+
+
+def test_failed_approval_rolls_back_intent_writes(client, monkeypatch):
+    before = client.get("/calendar/state").json()
+    res = client.post(
+        "/calendar/alternatives",
+        json={
+            "horizon_start": "2026-04-06T12:00:00+00:00",
+            "horizon_end": "2026-04-08T12:00:00+00:00",
+            "text": "I want to study programming six hours per week. Keep Saturday afternoon free. I have an appointment tomorrow at 2 PM.",
+            "scope": "week",
+        },
+    )
+    assert res.status_code == 200
+    proposal_id = res.json()["alternatives"][0]["id"]
+
+    def boom(*_args, **_kwargs):
+        raise RuntimeError("approve failed")
+
+    monkeypatch.setattr("app.services.calendar.bump_version", boom)
+    try:
+        failed = client.post(f"/calendar/proposals/{proposal_id}/approve")
+        assert failed.status_code >= 400
+    except RuntimeError as exc:
+        assert "approve failed" in str(exc)
+    assert "Study programming" not in {task["title"] for task in client.get("/tasks").json()}
+    titles = {block["title"] for block in client.get("/calendar/blocks").json()}
+    assert "Saturday afternoon free" not in titles
+    assert "Appointment" not in titles
+    assert client.get("/calendar/state").json()["calendar_version"] == before["calendar_version"]
+    assert client.get(f"/calendar/proposals/{proposal_id}").json()["status"] == "draft"
+
+
 def test_reschedule_scope_required(client):
     res = client.post(
         "/calendar/reschedule",
