@@ -19,6 +19,7 @@ type PlannerUpcoming = {
 type InProgressFlow = {
   course_id: string;
   course_name: string;
+  run_id?: string | null;
   resource_id?: string | null;
   excerpt_id?: string | null;
   page?: number | null;
@@ -28,11 +29,24 @@ type InProgressFlow = {
 
 function flowHref(item: InProgressFlow): string {
   const params = new URLSearchParams();
+  if (item.run_id) params.set("run_id", item.run_id);
   if (item.excerpt_id) params.set("excerpt_id", item.excerpt_id);
   if (item.page != null) params.set("page", String(item.page));
   if (item.resource_id) params.set("resource_id", item.resource_id);
   const qs = params.toString();
   return `/courses/${item.course_id}/study-flows${qs ? `?${qs}` : ""}`;
+}
+
+async function apiGetAll<T>(path: string, pageSize = 100): Promise<T[]> {
+  const rows: T[] = [];
+  let offset = 0;
+  for (;;) {
+    const sep = path.includes("?") ? "&" : "?";
+    const page = await apiGet<T[]>(`${path}${sep}limit=${pageSize}&offset=${offset}`);
+    rows.push(...page);
+    if (page.length < pageSize) return rows;
+    offset += pageSize;
+  }
 }
 
 function taskHref(task: Task): string {
@@ -62,8 +76,8 @@ export default function Home() {
       const [nextCourses, nextPaths, nextTasks, nextResources, nextPlanner, nextUpcoming, nextFlows] = await Promise.all([
         apiGet<Course[]>("/courses"),
         apiGet<LearningPath[]>("/learning-paths").catch(() => []),
-        apiGet<Task[]>("/tasks?limit=100&offset=0"),
-        apiGet<Resource[]>("/resources?limit=100&offset=0"),
+        apiGetAll<Task>("/tasks"),
+        apiGetAll<Resource>("/resources"),
         apiGet<PlannerNext>("/planner/next"),
         apiGet<PlannerUpcoming>("/planner/upcoming?limit=8"),
         apiGet<InProgressFlow[]>("/study-flows/in-progress").catch(() => []),
@@ -155,7 +169,7 @@ export default function Home() {
             {flows.length > 0 ? (
               <ul style={{ margin: 0, paddingLeft: 18 }}>
                 {flows.slice(0, 4).map((flow) => (
-                  <li key={`${flow.course_id}-${flow.label}`}>
+                  <li key={flow.run_id ?? `${flow.course_id}-${flow.resource_id ?? ""}-${flow.excerpt_id ?? ""}-${flow.label}`}>
                     <Link href={flowHref(flow)}>{flow.label}</Link>
                     <div style={{ color: "var(--fg-muted)", fontSize: 12 }}>{flow.detail}</div>
                   </li>

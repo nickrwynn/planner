@@ -438,9 +438,11 @@ export default function CourseStudyFlowsPage({ params }: { params: { id: string 
     const excerptId = sp.get("excerpt_id");
     const pageParam = sp.get("page");
     const resourceId = sp.get("resource_id");
+    const requestedRunId = sp.get("run_id");
+    const linkMatchesActiveRun = !requestedRunId || requestedRunId === activeRun.id;
 
     async function apply() {
-      if (resourceId && activeRun.resource_id !== resourceId) {
+      if (linkMatchesActiveRun && resourceId && activeRun.resource_id !== resourceId) {
         try {
           const next = await apiPost<StudyFlowRun>(`/study-flows/runs/${activeRun.id}/attach-resource`, {
             resource_id: resourceId,
@@ -450,7 +452,7 @@ export default function CourseStudyFlowsPage({ params }: { params: { id: string 
           setError(toErrorMessage(e));
         }
       }
-      if (excerptId) {
+      if (linkMatchesActiveRun && excerptId) {
         const ex = excerpts.find((e) => e.id === excerptId);
         if (ex) {
           setActiveExcerptId(ex.id);
@@ -461,7 +463,7 @@ export default function CourseStudyFlowsPage({ params }: { params: { id: string 
           return;
         }
       }
-      if (pageParam) {
+      if (linkMatchesActiveRun && pageParam) {
         goToPage(Number(pageParam) || 1);
         skipAutoBookmarkRef.current = false;
         return;
