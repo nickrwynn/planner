@@ -2,14 +2,14 @@
 
 **Package:** WP-P1-CAL-02  
 **Branch:** `cursor/wp-p1-cal-02-6299`  
-**Baseline:** `b8a0682` (LP-02 on `main`)  
+**Baseline:** `f261813` (AUTH-02A on `main`)  
 **Environment:** local Python 3.12.3 SQLite; web typecheck/lint. Unexecuted CI is not marked passed.
 
 ## Commands and results
 
 | Command | Result |
 | --- | --- |
-| `python3 -m pytest -q` from `apps/api` | **346 passed** (323 baseline + 23 CAL-02) |
+| `python3 -m pytest -q` from `apps/api` | **357 passed** (334 baseline + 23 CAL-02) |
 | `python3 -m pytest -q tests/test_calendar_intent.py tests/test_calendar_alternatives.py` | **19 passed** |
 | `pnpm --filter @planner/web typecheck` | pass |
 | `pnpm --filter @planner/web lint` | pass (pre-existing hook warnings only) |
@@ -33,5 +33,5 @@ Playwright `e2e/calendar-assistant.spec.ts` was added and not executed on this V
 ## Limitations
 
 - Deterministic parser covers the listed fixtures, not unrestricted English.
-- LP-02 is on `main`. The `api_tests` count pin is 346. No new Alembic revision; the single head is billing `0029` after calendar `0028`.
+- AUTH-02A is on `main`. The `api_tests` count pin is 357. No new Alembic revision; the single head is `0030` after billing `0029`.
 - Duration matching uses the duration sentence only. Approval stores the multiplied `estimated_minutes`. Undo removes intent-created tasks and restores prior estimates.
