@@ -35,19 +35,14 @@ export function getApiHeaders(): Record<string, string> {
   const headers: Record<string, string> = {};
   const authMode = getApiAuthMode();
   if (isServer) {
-    const token = process.env.API_BEARER_TOKEN?.trim() || process.env.DEV_BEARER_TOKEN?.trim();
-    if (token) headers["Authorization"] = `Bearer ${token}`;
     const id = process.env.DEV_USER_ID?.trim() || process.env.API_USER_ID?.trim();
-    if (authMode === "dev" && id && !token) headers["X-User-Id"] = id;
+    if (authMode === "dev" && id) headers["X-User-Id"] = id;
   } else {
     const sessionToken = getBrowserAccessToken();
-    const envToken =
-      process.env.NEXT_PUBLIC_API_BEARER_TOKEN?.trim() || process.env.NEXT_PUBLIC_DEV_BEARER_TOKEN?.trim();
-    const token = sessionToken || envToken;
-    if (token) headers["Authorization"] = `Bearer ${token}`;
+    if (sessionToken) headers["Authorization"] = `Bearer ${sessionToken}`;
     const id =
       process.env.NEXT_PUBLIC_DEV_USER_ID?.trim() || process.env.NEXT_PUBLIC_API_USER_ID?.trim();
-    if (authMode === "dev" && id && !token) headers["X-User-Id"] = id;
+    if (authMode === "dev" && id && !sessionToken) headers["X-User-Id"] = id;
   }
   return headers;
 }

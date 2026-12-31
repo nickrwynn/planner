@@ -9,7 +9,8 @@ const config: CapacitorConfig = {
     // use a trycloudflare tunnel (or other unblocked HTTPS) until a clean domain/VPS.
     // CI sets CAP_SERVER_URL; keep this default in sync with the live tunnel.
     url: process.env.CAP_SERVER_URL || "https://54.174.177.206.sslip.io",
-    cleartext: false
+    cleartext: false,
+    allowNavigation: ["54.174.177.206.sslip.io"]
   },
   ios: {
     contentInset: "automatic"

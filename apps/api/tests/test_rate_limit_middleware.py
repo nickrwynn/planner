@@ -49,6 +49,41 @@ def test_rate_limit_is_shared_across_instances():
     assert client_a.get("/ping", headers={"X-User-Id": "shared-user"}).status_code == 429
 
 
+def test_rate_limit_ignores_spoofed_user_id_header():
+    shared_redis = fakeredis.FakeStrictRedis(decode_responses=False)
+    app = _build_test_app(shared_redis, max_requests=2)
+    client = TestClient(app)
+
+    assert client.get("/ping", headers={"X-User-Id": "attacker-a"}).status_code == 200
+    assert client.get("/ping", headers={"X-User-Id": "attacker-b"}).status_code == 200
+    assert client.get("/ping", headers={"X-User-Id": "attacker-c"}).status_code == 429
+
+
+def test_rate_limit_fails_closed_for_auth_when_redis_errors():
+    class _BrokenRedis:
+        def incr(self, key):
+            raise RuntimeError("redis down")
+
+        def expire(self, key, ttl):
+            raise RuntimeError("redis down")
+
+    app = FastAPI()
+    limiter = RedisRateLimiter(redis=_BrokenRedis(), window_seconds=60, max_requests=2)
+    app.middleware("http")(make_rate_limit_middleware(limiter))
+
+    @app.post("/auth/login")
+    def login():
+        return {"ok": True}
+
+    @app.get("/ping")
+    def ping():
+        return {"ok": True}
+
+    client = TestClient(app)
+    assert client.post("/auth/login").status_code == 429
+    assert client.get("/ping").status_code == 200
+
+
 def test_rate_limit_skips_health_checks():
     shared_redis = fakeredis.FakeStrictRedis(decode_responses=False)
     app = _build_test_app(shared_redis, max_requests=1)
