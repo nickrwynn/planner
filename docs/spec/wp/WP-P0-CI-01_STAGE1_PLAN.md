@@ -40,7 +40,7 @@ Stage 2 may change only:
 - `apps/api/pytest.ini` or `apps/api/pyproject.toml` (pytest config only)
 - `apps/web/package.json` (Playwright pin and e2e script selection only)
 - `pnpm-lock.yaml` (only if a pin changes)
-- `apps/web/Dockerfile` (copy lockfile; frozen install; build args listed below)
+- `apps/web/Dockerfile` (copy lockfile; frozen install; build args including `API_INTERNAL_BASE_URL`)
 - `apps/web/playwright.config.ts` (projects / test selection only)
 - `apps/web/e2e/auth-bearer.spec.ts` (new)
 - `apps/web/e2e/full-flow.spec.ts`, `upload-search.spec.ts`, `a11y.spec.ts`, `ipad-web-smoke.spec.ts` — **only** to retarget `page.route` handlers from `http://localhost:8000` to the browser path `/backend/...`, preserving every assertion
@@ -72,7 +72,7 @@ No auth/session application changes. No other specs, routes, models, migrations,
    - `a11y.spec.ts`
    - `ipad-web-smoke.spec.ts` (same defect; include in the harness repair)
    Request-fixture calls to `:8000` may stay. Browser `page.route` handlers must match `/backend/...` or `**/backend/...`.
-6. `apps/web/Dockerfile` uses Node 20, does not copy `pnpm-lock.yaml`, and installs with `--frozen-lockfile=false`. It bakes `NEXT_PUBLIC_*` but not `API_INTERNAL_BASE_URL`. `next.config.mjs` rewrite target is `API_INTERNAL_BASE_URL` or `API_PROXY_TARGET` or `http://localhost:8000`. Compose runtime sets `API_INTERNAL_BASE_URL=http://api:8000`. Stage 2 must verify the bearer image actually reaches the API through `/backend`.
+6. `apps/web/Dockerfile` uses Node 20, does not copy `pnpm-lock.yaml`, and installs with `--frozen-lockfile=false`. It bakes `NEXT_PUBLIC_*` but not `API_INTERNAL_BASE_URL`. `next.config.mjs` rewrite target is `API_INTERNAL_BASE_URL` or `API_PROXY_TARGET` or `http://localhost:8000`. Next.js evaluates `rewrites()` during `next build` and stores the destination in `.next/routes-manifest.json`. `APP_RUNTIME_PROFILE=prod` runs `next start`, so a runtime Compose `API_INTERNAL_BASE_URL` does not change the baked rewrite. Without a build-time value, the production image proxies `/backend` to `http://localhost:8000` inside the web container. Compose currently bind-mounts the image `.next` directory, so the baked manifest is what `next start` serves.
 7. Lockfile `@capacitor/cli@8.5.1` declares `engines.node >=22`. CI and the web image use Node 20. iOS workflow uses Node 22. Current `web_lint` passes on Node 20, so the engine field is not currently failing CI. Stage 2 must record whether Node 20 remains sufficient for web lint/build/e2e, or pin Node 22 consistently. Do not change Node without that evidence.
 
 ## 5. Proposed remediation
@@ -103,9 +103,9 @@ Explicitly set:
 - no `NEXT_PUBLIC_API_BEARER_TOKEN`, `API_BEARER_TOKEN`, or dev user-id fallbacks
 - no live Canvas, Google, or Cursor credentials
 
-Build the web image with the bearer/`/backend` public args. Verify effective config without printing secrets. Wait for `/backend/health` and web readiness. Clean up on failure. Do not seed `dev@example.com` or any passwordless claimable account.
+Build the web image with the bearer/`/backend` public args **and** build-time `API_INTERNAL_BASE_URL=http://api:8000`. Pass that value as a Docker build arg and Compose build arg. Do not rely on runtime Compose environment to retarget the production rewrite. After build, confirm `.next/routes-manifest.json` contains `http://api:8000` and does not contain `http://localhost:8000` for `/backend`. Then wait for `/backend/health` through the web origin and for web readiness. Clean up on failure. Do not seed `dev@example.com` or any passwordless claimable account.
 
-If `/backend` fails because the rewrite target is wrong, the only allowed app-config change is the narrow `next.config.mjs` / Compose env wiring named in the allowlist.
+`next.config.mjs` itself need not change if the build-time env is present. Middleware rewrites are out of scope. Runtime-only Compose env wiring is not an accepted fix for the prod bearer image.
 
 ### 5.4 Real browser auth and ownership
 
@@ -143,6 +143,7 @@ Retarget browser mocks to `/backend`. After repair, the existing error/retry tes
 | T-CI-011 | regression | reliability subset | same files |
 | T-CI-012 | regression | migrations, postgres, worker, web_lint | pass |
 | T-CI-013 | positive | Playwright install on pinned runner | succeeds |
+| T-CI-016 | positive | prod web image `/backend` rewrite | routes-manifest destination is `http://api:8000`; `/backend/health` succeeds |
 | T-CI-015 | positive | suite discovery counts | nonzero and equal to expected |
 | T-E2E-DEV-001 | regression | existing specs in matched dev mode | execute; assertions preserved |
 | T-E2E-DEV-002 | positive | error/retry mocks on `/backend` | mocked response observed |
@@ -189,7 +190,7 @@ Stage 2 starts only after this R2 plan is cleared.
 3. Runner/Playwright pair is demonstrated.
 4. Installs use the lockfile.
 5. Dev e2e passes with effective `/backend` mocks.
-6. Bearer e2e uses a production-equivalent stack and real UI auth.
+6. Bearer e2e uses a production-equivalent stack and real UI auth, including a build-time `/backend` rewrite to `http://api:8000`.
 7. Registration, login, protected access, unauthorized rejection, and cross-user isolation are tested.
 8. No live production credentials.
 9. Required jobs fail when tests fail, including the disposable negative control.
