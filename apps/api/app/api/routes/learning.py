@@ -90,9 +90,8 @@ def get_state(concept_id: UUID, db: Session = Depends(get_db_from_request), user
     node = learning_service.get_node(db, user=user, node_id=concept_id)
     if not node:
         raise HTTPException(status_code=404, detail="Concept not found")
-    state = learning_service.get_state(db, user=user, concept_id=concept_id) or learning_service.rebuild_state(
-        db, user=user, concept_id=concept_id
-    )
+    # Rebuild from stored events so a failed or raced rebuild cannot leave stale mastery.
+    state = learning_service.rebuild_state(db, user=user, concept_id=concept_id)
     from app.learning.retention import retention_estimate
 
     live = retention_estimate(

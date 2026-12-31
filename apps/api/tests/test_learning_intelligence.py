@@ -135,3 +135,60 @@ def test_graph_state_and_ownership(client, db_session):
         json={"title": "Hijack"},
         headers={"X-User-Id": str(other.id)},
     ).status_code == 404
+
+
+def test_failed_success_event_does_not_refresh_retention(client):
+    concept = client.post("/learning/graph/nodes", json={"node_type": "concept", "title": "Limits"}).json()
+    client.post(
+        "/learning/events",
+        json={"concept_id": concept["id"], "event_type": "concept_demonstrated", "outcome": "failed"},
+    )
+    state = client.get(f"/learning/state/{concept['id']}").json()
+    assert state["last_review_at"] is None
+    assert state["stability_hours"] < 24
+
+
+def test_future_event_time_is_rejected(client):
+    concept = client.post("/learning/graph/nodes", json={"node_type": "concept", "title": "Future"}).json()
+    future = (datetime.now(timezone.utc) + timedelta(days=2)).isoformat()
+    rejected = client.post(
+        "/learning/events",
+        json={
+            "concept_id": concept["id"],
+            "event_type": "concept_demonstrated",
+            "outcome": "passed",
+            "occurred_at": future,
+        },
+    )
+    assert rejected.status_code == 400
+
+
+def test_state_read_rebuilds_from_stored_events(client, db_session):
+    from uuid import UUID
+    from app.models.learning import LearnerState, LearningEvent
+    from app.models.user import User as UserModel
+
+    concept = client.post("/learning/graph/nodes", json={"node_type": "concept", "title": "Rebuild"}).json()
+    user = db_session.query(UserModel).first()
+    db_session.add(
+        LearningEvent(
+            user_id=user.id,
+            concept_id=UUID(concept["id"]),
+            event_type="concept_demonstrated",
+            outcome="passed",
+            occurred_at=datetime.now(timezone.utc),
+        )
+    )
+    db_session.add(
+        LearnerState(
+            user_id=user.id,
+            concept_id=UUID(concept["id"]),
+            mastery=0.0,
+            retention=0.0,
+            stability_hours=24.0,
+        )
+    )
+    db_session.commit()
+    state = client.get(f"/learning/state/{concept['id']}").json()
+    assert state["last_review_at"]
+    assert state["stability_hours"] > 24
