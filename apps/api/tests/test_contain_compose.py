@@ -41,4 +41,4 @@ def test_compose_publishes_redis_on_loopback_only():
 
 def test_compose_passes_auth_jwt_ttl_hours():
     text = _compose_text()
-    assert "AUTH_JWT_TTL_HOURS: ${AUTH_JWT_TTL_HOURS:-720}" in text
+    assert "AUTH_JWT_TTL_HOURS: ${AUTH_JWT_TTL_HOURS:-1}" in text

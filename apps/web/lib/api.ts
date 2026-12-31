@@ -1,7 +1,9 @@
+import { getStoredAccessToken } from "./auth";
 import {
   captureSessionRequestContext,
   handleUnauthorizedResponse,
   mapAuthErrorMessage,
+  refreshStoredSession,
 } from "./session";
 
 const isServer = typeof window === "undefined";
@@ -20,11 +22,7 @@ function getApiAuthMode(): "dev" | "bearer" {
 
 function getBrowserAccessToken(): string | null {
   if (isServer) return null;
-  try {
-    return localStorage.getItem("aos_access_token");
-  } catch {
-    return null;
-  }
+  return getStoredAccessToken();
 }
 
 /**
@@ -81,7 +79,25 @@ export function toErrorMessage(e: unknown): string {
 
 async function apiFetch(path: string, init: RequestInit): Promise<Response> {
   const request = captureSessionRequestContext();
-  const res = await fetch(`${API_BASE}${path}`, init);
+  const res = await fetch(`${API_BASE}${path}`, { credentials: "include", ...init });
+  if (res.status === 401 && !isServer) {
+    const detail = await readErrorDetail(res.clone());
+    if (detail === "Invalid bearer token" || detail === "Missing bearer token" || detail === "Unknown user") {
+      const refreshed = await refreshStoredSession();
+      if (refreshed.status === "authenticated") {
+        const retry = await fetch(`${API_BASE}${path}`, {
+          credentials: "include",
+          ...init,
+          headers: { ...(init.headers || {}), ...getApiHeaders() },
+        });
+        if (!retry.ok) throw await apiError(retry, captureSessionRequestContext());
+        return retry;
+      }
+      if (refreshed.status === "unavailable") {
+        throw new Error(refreshed.message);
+      }
+    }
+  }
   if (!res.ok) throw await apiError(res, request);
   return res;
 }

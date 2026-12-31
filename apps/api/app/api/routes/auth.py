@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import re
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -10,12 +10,14 @@ from sqlalchemy.orm import Session
 from app.api.deps import get_current_user, get_db_from_request
 from app.core.config import get_settings
 from app.models.user import User
-from app.services.auth_passwords import hash_password, mint_access_token, verify_password
+from app.services.auth_passwords import hash_password, verify_password
+from app.services.auth_sessions import issue_token_pair, revoke_refresh_token, rotate_refresh_session
 from app.services.billing import start_trial_if_needed
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 
 _EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+REFRESH_COOKIE = "aos_refresh_token"
 
 
 class AuthCredentials(BaseModel):
@@ -32,8 +34,13 @@ class AuthUserOut(BaseModel):
 
 class AuthTokenOut(BaseModel):
     access_token: str
+    refresh_token: str
     token_type: str = "bearer"
     user: AuthUserOut
+
+
+class RefreshRequest(BaseModel):
+    refresh_token: str | None = None
 
 
 def _normalize_email(email: str) -> str:
@@ -44,8 +51,39 @@ def _user_out(user: User) -> AuthUserOut:
     return AuthUserOut(id=str(user.id), email=user.email, name=user.name)
 
 
+def _set_refresh_cookie(response: Response, token: str) -> None:
+    settings = get_settings()
+    response.set_cookie(
+        key=REFRESH_COOKIE,
+        value=token,
+        httponly=True,
+        secure=settings.is_production_profile(),
+        samesite="lax",
+        max_age=max(1, int(settings.auth_refresh_ttl_days)) * 86400,
+        path="/",
+    )
+
+
+def _clear_refresh_cookie(response: Response) -> None:
+    response.delete_cookie(key=REFRESH_COOKIE, path="/")
+
+
+def _token_response(response: Response, *, access: str, refresh: str, user: User) -> AuthTokenOut:
+    _set_refresh_cookie(response, refresh)
+    return AuthTokenOut(access_token=access, refresh_token=refresh, user=_user_out(user))
+
+
+def _presented_refresh(request: Request, payload: RefreshRequest | None = None) -> str | None:
+    if payload and payload.refresh_token and payload.refresh_token.strip():
+        return payload.refresh_token.strip()
+    cookie = request.cookies.get(REFRESH_COOKIE)
+    if cookie and cookie.strip():
+        return cookie.strip()
+    return None
+
+
 @router.post("/register", response_model=AuthTokenOut)
-def register(payload: AuthCredentials, db: Session = Depends(get_db_from_request)):
+def register(payload: AuthCredentials, response: Response, db: Session = Depends(get_db_from_request)):
     email = _normalize_email(payload.email)
     if not _EMAIL_RE.match(email):
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid email")
@@ -67,8 +105,8 @@ def register(payload: AuthCredentials, db: Session = Depends(get_db_from_request
         db.commit()
         db.refresh(existing)
         start_trial_if_needed(db, existing, settings)
-        token = mint_access_token(user_id=str(existing.id), settings=settings)
-        return AuthTokenOut(access_token=token, user=_user_out(existing))
+        access, refresh = issue_token_pair(db, user=existing, settings=settings)
+        return _token_response(response, access=access, refresh=refresh, user=existing)
 
     user = User(
         email=email,
@@ -79,12 +117,12 @@ def register(payload: AuthCredentials, db: Session = Depends(get_db_from_request
     db.commit()
     db.refresh(user)
     start_trial_if_needed(db, user, settings)
-    token = mint_access_token(user_id=str(user.id), settings=settings)
-    return AuthTokenOut(access_token=token, user=_user_out(user))
+    access, refresh = issue_token_pair(db, user=user, settings=settings)
+    return _token_response(response, access=access, refresh=refresh, user=user)
 
 
 @router.post("/login", response_model=AuthTokenOut)
-def login(payload: AuthCredentials, db: Session = Depends(get_db_from_request)):
+def login(payload: AuthCredentials, response: Response, db: Session = Depends(get_db_from_request)):
     email = _normalize_email(payload.email)
     user = db.execute(select(User).where(User.email == email)).scalars().first()
     if not user:
@@ -106,8 +144,39 @@ def login(payload: AuthCredentials, db: Session = Depends(get_db_from_request)):
     if not verify_password(payload.password, user.password_hash):
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Incorrect password")
     settings = get_settings()
-    token = mint_access_token(user_id=str(user.id), settings=settings)
-    return AuthTokenOut(access_token=token, user=_user_out(user))
+    access, refresh = issue_token_pair(db, user=user, settings=settings)
+    return _token_response(response, access=access, refresh=refresh, user=user)
+
+
+@router.post("/refresh", response_model=AuthTokenOut)
+def refresh(
+    request: Request,
+    response: Response,
+    payload: RefreshRequest | None = None,
+    db: Session = Depends(get_db_from_request),
+):
+    raw = _presented_refresh(request, payload)
+    if not raw:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid refresh token")
+    settings = get_settings()
+    try:
+        user, access, new_refresh = rotate_refresh_session(db, raw_token=raw, settings=settings)
+    except ValueError as exc:
+        _clear_refresh_cookie(response)
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid refresh token") from exc
+    return _token_response(response, access=access, refresh=new_refresh, user=user)
+
+
+@router.post("/logout")
+def logout(
+    request: Request,
+    response: Response,
+    payload: RefreshRequest | None = None,
+    db: Session = Depends(get_db_from_request),
+):
+    revoke_refresh_token(db, raw_token=_presented_refresh(request, payload))
+    _clear_refresh_cookie(response)
+    return {"ok": True}
 
 
 @router.get("/me", response_model=AuthUserOut)

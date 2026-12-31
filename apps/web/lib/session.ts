@@ -1,7 +1,11 @@
 import {
   clearAuthSession,
+  dropLocalSession,
   getSessionGeneration,
   getStoredAccessToken,
+  getStoredAuthUser,
+  hasRefreshSessionMarker,
+  setAuthSession,
   updateStoredAuthUser,
   type AuthUser,
 } from "./auth";
@@ -23,6 +27,7 @@ const RAW_BEARER_DETAILS = new Set([
 ]);
 
 let sessionInvalidated = false;
+let refreshInFlight: Promise<SessionCheckResult> | null = null;
 
 export function consumeSessionInvalidated(): boolean {
   const invalidated = sessionInvalidated;
@@ -73,14 +78,12 @@ export function handleUnauthorizedResponse(
   request: SessionRequestContext,
 ): boolean {
   if (!isStudyFlowsSessionFailure(status, detail)) return false;
-  if (request.generation !== getSessionGeneration()) return false;
+  if (request.generation !== getSessionGeneration()) {
+    if (request.token && !getStoredAccessToken()) markSessionInvalidated();
+    return false;
+  }
   const current = getStoredAccessToken();
-  // Only the session that actually sent the failed request may be cleared.
-  // A tokenless request must not wipe a login that completed afterwards,
-  // including a login in another tab where generation is independent.
   if (request.token !== current) {
-    // Another tab already removed this session. Keep the recovery notice,
-    // but do not clear a newer token that replaced it.
     if (request.token && !current) markSessionInvalidated();
     return false;
   }
@@ -110,17 +113,88 @@ async function readDetail(res: Response): Promise<string | null> {
   return null;
 }
 
+export async function refreshStoredSession(
+  fetchImpl: typeof fetch = fetch,
+): Promise<SessionCheckResult> {
+  if (refreshInFlight) return refreshInFlight;
+  refreshInFlight = (async () => {
+    const request = captureSessionRequestContext();
+    let res: Response;
+    try {
+      res = await fetchImpl(`${apiBase()}/auth/refresh`, {
+        method: "POST",
+        credentials: "include",
+        cache: "no-store",
+        headers: { "Content-Type": "application/json" },
+        body: "{}",
+      });
+    } catch {
+      return { status: "unavailable", message: SESSION_UNAVAILABLE_MESSAGE };
+    }
+    if (res.ok) {
+      try {
+        const body = (await res.json()) as { access_token?: string; user?: AuthUser };
+        if (!body?.access_token || !body.user?.id || !body.user?.email) {
+          return { status: "unavailable", message: SESSION_UNAVAILABLE_MESSAGE };
+        }
+        if (request.generation !== getSessionGeneration()) {
+          if (!getStoredAccessToken() && !hasRefreshSessionMarker()) {
+            await logoutSession(fetchImpl, { localAlreadyCleared: true });
+            return { status: "missing" };
+          }
+          const currentUser = getStoredAuthUser();
+          if (currentUser?.id === body.user.id && getStoredAccessToken()) {
+            return { status: "authenticated", user: currentUser };
+          }
+        }
+        const sameUserRefresh = getStoredAuthUser()?.id === body.user.id;
+        setAuthSession(body.access_token, body.user, { notify: !sameUserRefresh });
+        return { status: "authenticated", user: body.user };
+      } catch {
+        return { status: "unavailable", message: SESSION_UNAVAILABLE_MESSAGE };
+      }
+    }
+    if (res.status === 429 || res.status >= 500) {
+      return { status: "unavailable", message: SESSION_UNAVAILABLE_MESSAGE };
+    }
+    if (res.status === 401) {
+      if (request.generation !== getSessionGeneration() || getStoredAccessToken() !== request.token) {
+        if (getStoredAccessToken()) {
+          return checkStoredSession(fetchImpl);
+        }
+        return { status: "missing" };
+      }
+      if (hasRefreshSessionMarker() || getStoredAccessToken()) {
+        sessionInvalidated = true;
+        clearAuthSession();
+        return { status: "invalid" };
+      }
+      return { status: "missing" };
+    }
+    return { status: "unavailable", message: SESSION_UNAVAILABLE_MESSAGE };
+  })();
+  try {
+    return await refreshInFlight;
+  } finally {
+    refreshInFlight = null;
+  }
+}
+
 export async function checkStoredSession(
   fetchImpl: typeof fetch = fetch,
 ): Promise<SessionCheckResult> {
-  const token = getStoredAccessToken();
-  if (!token) return { status: "missing" };
+  let token = getStoredAccessToken();
+  if (!token) {
+    if (!hasRefreshSessionMarker()) return { status: "missing" };
+    return refreshStoredSession(fetchImpl);
+  }
   const request = captureSessionRequestContext();
 
   let res: Response;
   try {
     res = await fetchImpl(`${apiBase()}/auth/me`, {
       cache: "no-store",
+      credentials: "include",
       headers: { Authorization: `Bearer ${token}` },
     });
   } catch {
@@ -145,9 +219,16 @@ export async function checkStoredSession(
 
   if (res.status === 401) {
     const detail = await readDetail(res);
+    if (getStoredAccessToken() && getStoredAccessToken() !== token) {
+      return checkStoredSession(fetchImpl);
+    }
+    if (isStudyFlowsSessionFailure(401, detail || "Invalid bearer token")) {
+      const refreshed = await refreshStoredSession(fetchImpl);
+      if (refreshed.status === "authenticated") return refreshed;
+      if (refreshed.status === "unavailable") return refreshed;
+    }
     handleUnauthorizedResponse(401, detail || "Invalid bearer token", request);
     if (getStoredAccessToken() && getStoredAccessToken() !== token) {
-      // Stale 401 after a newer login: keep the current session and re-check.
       return checkStoredSession(fetchImpl);
     }
     if (getStoredAccessToken() === token) {
@@ -157,4 +238,28 @@ export async function checkStoredSession(
   }
 
   return { status: "unavailable", message: SESSION_UNAVAILABLE_MESSAGE };
+}
+
+export async function logoutSession(
+  fetchImpl: typeof fetch = fetch,
+  options?: { localAlreadyCleared?: boolean },
+): Promise<void> {
+  if (!options?.localAlreadyCleared) clearAuthSession();
+  try {
+    await fetchImpl(`${apiBase()}/auth/logout`, {
+      method: "POST",
+      credentials: "include",
+      cache: "no-store",
+      headers: { "Content-Type": "application/json" },
+      body: "{}",
+    });
+  } catch {
+    // Local sign-out still proceeds if the network call fails.
+  }
+}
+
+export function syncSessionFromStorage(): void {
+  if (!hasRefreshSessionMarker() && getStoredAccessToken()) {
+    dropLocalSession();
+  }
 }

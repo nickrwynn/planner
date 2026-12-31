@@ -28,7 +28,8 @@ class Settings(BaseSettings):
     auth_jwt_issuer: str | None = None
     auth_jwt_audience: str | None = None
     auth_jwt_leeway_seconds: int = 30
-    auth_jwt_ttl_hours: int = 720
+    auth_jwt_ttl_hours: int = 1
+    auth_refresh_ttl_days: int = 30
     telemetry_enabled: bool = False
     telemetry_service_name: str = "academic-os-api"
     rate_limit_enabled: bool = True

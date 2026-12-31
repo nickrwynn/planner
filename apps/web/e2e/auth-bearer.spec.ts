@@ -48,10 +48,19 @@ async function loginThroughUi(page: Page, email: string, password: string) {
 
 async function sessionJson<T>(page: Page, path: string): Promise<{ status: number; body: T | null }> {
   return page.evaluate(async (requestPath) => {
-    const token = localStorage.getItem("aos_access_token");
+    const refresh = await fetch("/backend/auth/refresh", {
+      method: "POST",
+      credentials: "include",
+      headers: { "Content-Type": "application/json" },
+      body: "{}",
+      cache: "no-store",
+    });
     const headers: Record<string, string> = {};
-    if (token) headers.Authorization = `Bearer ${token}`;
-    const res = await fetch(`/backend${requestPath}`, { headers, cache: "no-store" });
+    if (refresh.ok) {
+      const body = (await refresh.json()) as { access_token?: string };
+      if (body.access_token) headers.Authorization = `Bearer ${body.access_token}`;
+    }
+    const res = await fetch(`/backend${requestPath}`, { headers, credentials: "include", cache: "no-store" });
     let body: unknown = null;
     try {
       body = await res.json();
