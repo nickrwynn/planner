@@ -132,3 +132,6 @@ def test_compose_and_deploy_persist_separated_secrets():
     assert "AUTH_OAUTH_STATE_SECRET=" in deploy
     assert "read_env_value INTEGRATIONS_SECRET" in deploy
     assert "read_env_value AUTH_OAUTH_STATE_SECRET" in deploy
+    workflow = (root / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+    assert "INTEGRATIONS_SECRET=${INTEGRATIONS}" in workflow
+    assert "AUTH_OAUTH_STATE_SECRET=${OAUTH_STATE}" in workflow

@@ -303,8 +303,14 @@ jobs:
       - name: Generate ephemeral synthetic JWT secret
         run: |
           SECRET=$(python3 -c 'import secrets; print(secrets.token_hex(32))')
+          INTEGRATIONS=$(python3 -c 'import secrets; print(secrets.token_hex(32))')
+          OAUTH_STATE=$(python3 -c 'import secrets; print(secrets.token_hex(32))')
           echo "::add-mask::${SECRET}"
+          echo "::add-mask::${INTEGRATIONS}"
+          echo "::add-mask::${OAUTH_STATE}"
           echo "AUTH_JWT_SECRET=${SECRET}" >> "$GITHUB_ENV"
+          echo "INTEGRATIONS_SECRET=${INTEGRATIONS}" >> "$GITHUB_ENV"
+          echo "AUTH_OAUTH_STATE_SECRET=${OAUTH_STATE}" >> "$GITHUB_ENV"
 
       - name: Record non-secret effective bearer config
         run: |
@@ -318,7 +324,14 @@ jobs:
           echo "CORS_ORIGINS=${CORS_ORIGINS}"
           echo "RATE_LIMIT_ENABLED=${RATE_LIMIT_ENABLED}"
           echo "AUTH_JWT_SECRET_LENGTH=${#AUTH_JWT_SECRET}"
+          echo "INTEGRATIONS_SECRET_LENGTH=${#INTEGRATIONS_SECRET}"
+          echo "AUTH_OAUTH_STATE_SECRET_LENGTH=${#AUTH_OAUTH_STATE_SECRET}"
           test "${#AUTH_JWT_SECRET}" -ge 32
+          test "${#INTEGRATIONS_SECRET}" -ge 32
+          test "${#AUTH_OAUTH_STATE_SECRET}" -ge 32
+          test "${INTEGRATIONS_SECRET}" != "${AUTH_JWT_SECRET}"
+          test "${AUTH_OAUTH_STATE_SECRET}" != "${AUTH_JWT_SECRET}"
+          test "${AUTH_OAUTH_STATE_SECRET}" != "${INTEGRATIONS_SECRET}"
           test -z "${NEXT_PUBLIC_API_BEARER_TOKEN}"
           test -z "${API_BEARER_TOKEN}"
           test -z "${NEXT_PUBLIC_DEV_USER_ID}"
