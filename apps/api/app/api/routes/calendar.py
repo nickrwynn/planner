@@ -192,14 +192,12 @@ def calendar_from_learning(
     db: Session = Depends(get_db_from_request),
     user=Depends(get_current_user),
 ):
-    from app.learning.demand import learning_demand
-
-    demand = learning_demand(db, user=user, mastery_aware=False)
-    generated = calendar_service.alternatives_for_user(db, user=user, req=payload)
-    generated["demand"] = demand
-    generated["calendar_writes_mastery"] = False
-    generated["user_must_approve_calendar_changes"] = True
-    return generated
+    try:
+        return calendar_service.alternatives_from_learning(db, user=user, req=payload, mastery_aware=False)
+    except ValueError as exc:
+        if str(exc) == "STALE_PROPOSAL":
+            raise HTTPException(status_code=409, detail="STALE_PROPOSAL") from exc
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @router.post("/feasibility")
