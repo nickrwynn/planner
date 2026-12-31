@@ -95,6 +95,9 @@ export default function LearningPathsPage() {
     if (!Number.isFinite(parsed)) {
       throw new Error(`${label} must be a finite number`);
     }
+    if (label === "Weekly minutes budget" && (parsed < 0 || parsed > 10080)) {
+      throw new Error("Weekly minutes budget must be between 0 and 10080");
+    }
     return parsed;
   }
 

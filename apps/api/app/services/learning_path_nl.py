@@ -92,6 +92,9 @@ def parse_path_request(message: str) -> PathDraft:
         if word_match:
             hours = float(_WORD_HOURS[word_match.group(1).lower()])
             weekly_minutes = int(round(hours * 60))
+    if weekly_minutes is not None and weekly_minutes > 10080:
+        weekly_minutes = 10080
+        hours = 10080 / 60
     prior = None
     know = _KNOW_RE.search(text)
     if know:

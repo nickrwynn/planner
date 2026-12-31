@@ -26,6 +26,26 @@ def test_nl_draft_parses_fpga_example_without_saving(client):
     assert len(after) == len(before)
 
 
+def test_nl_draft_caps_weekly_budget_at_one_week(client):
+    draft = client.post(
+        "/learning-paths/draft-from-nl",
+        json={"message": "I want to learn FPGA development. I can dedicate 200 hours per week."},
+    ).json()
+    assert draft["weekly_minutes_budget"] == 10080
+    saved = client.post(
+        "/learning-paths",
+        json={
+            "title": draft["title"],
+            "description": draft["description"],
+            "kind": draft["kind"],
+            "objectives": draft["objectives"],
+            "weekly_minutes_budget": draft["weekly_minutes_budget"],
+        },
+    )
+    assert saved.status_code == 200
+    assert saved.json()["weekly_minutes_budget"] == 10080
+
+
 def test_nl_save_after_edit_creates_path_without_course(client):
     draft = client.post("/learning-paths/draft-from-nl", json={"message": FPGA_NUMERIC}).json()
     courses_before = client.get("/courses").json()
