@@ -39,6 +39,8 @@ def test_prod_overlay_hides_database_and_redis_ports():
     assert "postgres:" in overlay
     assert "redis:" in overlay
     assert "ports: !reset []" in overlay
+    assert "ports: !override" in overlay
+    assert overlay.count("ports:") == overlay.count("ports: !reset []") + overlay.count("ports: !override")
     assert "volumes: !reset []" in overlay
     assert "api:" in overlay
     assert "127.0.0.1:${WEB_PORT}:3000" in overlay

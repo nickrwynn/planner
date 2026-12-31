@@ -20,6 +20,5 @@ services:
   web:
     # Production serves the baked image. Do not reuse a stale anonymous .next volume.
     volumes: !reset []
-    ports: !reset []
-    ports:
+    ports: !override
       - "127.0.0.1:${WEB_PORT}:3000"
