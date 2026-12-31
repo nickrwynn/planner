@@ -109,6 +109,8 @@ export default function CourseStudyFlowsPage({ params }: { params: { id: string 
   const [aiStatus, setAiStatus] = useState<AiStatus | null>(null);
   const [savedNote, setSavedNote] = useState<SavedNoteInfo | null>(null);
   const [workspaceView, setWorkspaceView] = useState<"resource" | "notebook">("resource");
+  const [sideCollapsed, setSideCollapsed] = useState(false);
+  const [focusMode, setFocusMode] = useState("learning");
   const [paperStyle, setPaperStyle] = useState<PaperStyle>("notebook");
   const [calendarOpen, setCalendarOpen] = useState(false);
   const [calendarDate, setCalendarDate] = useState("");
@@ -1297,6 +1299,33 @@ export default function CourseStudyFlowsPage({ params }: { params: { id: string 
           {run.resource_id ? (
             <div className="studyWorkspace">
               <div className="studyToolbar">
+                <div className="studyToolbarGroup studyFocusBar">
+                  <label>
+                    Focus
+                    <select
+                      aria-label="Focused study mode"
+                      value={focusMode}
+                      onChange={(e) => {
+                        const next = e.target.value;
+                        setFocusMode(next);
+                        if (next === "reading") setWorkspaceView("resource");
+                        if (next === "note-taking") setWorkspaceView("notebook");
+                        if (next === "learning" || next === "assessment") setWorkspaceView("resource");
+                      }}
+                    >
+                      <option value="reading">Reading</option>
+                      <option value="note-taking">Note-taking</option>
+                      <option value="learning">Learning</option>
+                      <option value="problem-solving">Problem solving</option>
+                      <option value="practical">Practical exercise</option>
+                      <option value="assessment">Assessment</option>
+                      <option value="planning">Planning</option>
+                    </select>
+                  </label>
+                  <button type="button" onClick={() => setSideCollapsed((v) => !v)}>
+                    {sideCollapsed ? "Show study pane" : "Hide study pane"}
+                  </button>
+                </div>
                 <div className="studyToolbarGroup">
                   <span className="studyToolbarLabel">Highlight</span>
                   <span className="studyToolbarHint">Select or right-click for actions</span>
@@ -1428,7 +1457,11 @@ export default function CourseStudyFlowsPage({ params }: { params: { id: string 
                 </div>
               ) : null}
 
-              <div className={`studyWorkspaceBody${workspaceView === "notebook" ? " isNotebookView" : ""}`}>
+              <div
+                className={`studyWorkspaceBody${workspaceView === "notebook" ? " isNotebookView" : ""}${
+                  sideCollapsed ? " isSideCollapsed" : ""
+                }`}
+              >
                 {workspaceView === "resource" ? (
                   <div>
                     <div
@@ -1468,7 +1501,7 @@ export default function CourseStudyFlowsPage({ params }: { params: { id: string 
                           {textPreview.trim().length < 220 ? (
                             <div className="studyPdfError" style={{ marginBottom: 12 }}>
                               This Canvas page is only a filename stub — the embedded PDF isn’t synced yet.
-                              Reconnect Canvas on the Dashboard → Sync now, then re-open this reading.
+                              Reconnect Canvas in Settings → Sync now, then re-open this reading.
                             </div>
                           ) : null}
                           <pre

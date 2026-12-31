@@ -88,8 +88,8 @@ export default function CoursesPage() {
         <p className="pageIntro">
           Add courses manually anytime — including Blackboard / Brightspace classes we don’t sync yet. Connect Canvas on
           the{" "}
-          <Link href="/" className="mutedLink">
-            Dashboard
+          <Link href="/settings" className="mutedLink">
+            Settings
           </Link>
           .
         </p>
@@ -99,8 +99,8 @@ export default function CoursesPage() {
         <div style={{ fontWeight: 600 }}>Canvas LMS</div>
         <div style={{ fontSize: 13, color: "var(--fg-muted)" }}>
           Sign in, sync courses, and import assignments from the{" "}
-          <Link href="/" className="mutedLink">
-            Dashboard → Canvas
+          <Link href="/settings" className="mutedLink">
+            Settings → Canvas
           </Link>{" "}
           section.
         </div>
@@ -205,7 +205,7 @@ export default function CoursesPage() {
 
         {!isLoading && !error && sorted.length === 0 ? (
           <EmptyState
-            message="No courses yet. Add one locally, or connect Canvas on the Dashboard and sync."
+            message="No courses yet. Add one locally, or connect Canvas in Settings and sync."
             action={
               <button type="button" onClick={() => setShowCreate(true)} style={{ padding: "8px 12px" }}>
                 Add your first course

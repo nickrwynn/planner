@@ -126,25 +126,18 @@ test("courses page shows error + retry behavior", async ({ page }) => {
 });
 
 test("dashboard shows standardized error + retry and no empty-state confusion", async ({ page }) => {
-  let failHealth = true;
-  await page.route(`${BROWSER_API}/health`, async (route) => {
-    if (failHealth) {
+  let failToday = true;
+  await page.route(`${BROWSER_API}/courses`, async (route) => {
+    if (failToday) {
       await new Promise((resolve) => setTimeout(resolve, 400));
       await route.fulfill({
         status: 500,
         contentType: "application/json",
-        body: JSON.stringify({ detail: "dashboard health failed" }),
+        body: JSON.stringify({ detail: "today load failed" }),
       });
       return;
     }
     await new Promise((resolve) => setTimeout(resolve, 400));
-    await route.fulfill({
-      status: 200,
-      contentType: "application/json",
-      body: JSON.stringify({ status: "ok", postgres: { ok: true }, redis: { ok: true } }),
-    });
-  });
-  await page.route(`${BROWSER_API}/courses`, async (route) => {
     await route.fulfill({
       status: 200,
       contentType: "application/json",
@@ -180,17 +173,21 @@ test("dashboard shows standardized error + retry and no empty-state confusion", 
     });
   });
 
+  await page.route(`${BROWSER_API}/study-flows/in-progress`, async (route) => {
+    await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify([]) });
+  });
+
   await page.goto("/");
-  await expect(page.getByRole("heading", { name: "Dashboard" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Today" })).toBeVisible();
   await expect(page.getByTestId("loading-state")).toBeVisible();
   await expect(page.getByTestId("error-state")).toBeVisible();
   await expect(page.getByTestId("retry-button")).toBeVisible();
   await expect(page.getByTestId("empty-state")).toHaveCount(0);
 
-  failHealth = false;
+  failToday = false;
   await page.getByTestId("retry-button").click();
   await expect(page.getByTestId("error-state")).toHaveCount(0);
-  await expect(page.getByText("System", { exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "What do I need to do?" })).toBeVisible();
 });
 
 test("tasks page shows loading before terminal state", async ({ page }) => {
@@ -210,7 +207,7 @@ test("tasks page shows loading before terminal state", async ({ page }) => {
 
 test("critical pages expose consistent state containers", async ({ page }) => {
   const routes = [
-    { path: "/", heading: "Dashboard" },
+    { path: "/", heading: "Today" },
     { path: "/courses", heading: "Courses" },
     { path: "/calendar", heading: "Calendar" },
     { path: "/resources", heading: "Resources" },
