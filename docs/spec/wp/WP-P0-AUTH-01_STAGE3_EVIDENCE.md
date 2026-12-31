@@ -31,7 +31,7 @@ Environment: Linux, Python 3.12.3, Node v24.24.0. No production credentials.
 | `python3 -m pytest -q` from `apps/api` | 151 passed |
 | `pnpm --filter @planner/web typecheck` | pass |
 | `pnpm --filter @planner/web lint` | pass; existing hook warnings only |
-| `pnpm --filter @planner/web test:session` | 14 passed |
+| `pnpm --filter @planner/web test:session` | 15 passed |
 | Local Playwright against Next.js + bearer API | login wall, register, sign out, sign in, wrong password, invalid stored token recovery, mobile recovery layout, Courses navigation without boot flash, non-auth storage event ignored |
 
 ## Test matrix
@@ -52,6 +52,7 @@ Environment: Linux, Python 3.12.3, Node v24.24.0. No production credentials.
 | T-AUTH-01-012 | pass | stale 401 after new login keeps new token |
 | T-AUTH-01-012b | pass | in-flight boot 401 does not clear a newer login |
 | T-AUTH-01-012c | pass | tokenless 401 does not clear a later login |
+| T-AUTH-01-012d | pass | remote token removal still marks the session invalidated |
 | T-AUTH-01-013 | pass | `test_auth_me_accepts_valid_token` |
 | T-AUTH-01-014 | pass | `test_auth_me_rejects_missing_token` |
 | T-AUTH-01-015 | pass | invalid + expired `/auth/me` tests |

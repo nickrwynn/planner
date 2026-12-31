@@ -30,8 +30,11 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const [gate, setGate] = useState<SessionGate>(bearer ? "boot" : "ready");
   const [recoveryNotice, setRecoveryNotice] = useState<string | null>(null);
   const [unavailableMessage, setUnavailableMessage] = useState(SESSION_UNAVAILABLE_MESSAGE);
+  const [workspaceKey, setWorkspaceKey] = useState("anon");
   const validateSeq = useRef(0);
   const gateRef = useRef(gate);
+  const validatedTokenRef = useRef<string | null>(null);
+  const validatedUserIdRef = useRef<string | null>(null);
   gateRef.current = gate;
 
   const validateSession = useCallback(async () => {
@@ -42,20 +45,25 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     }
     const token = getStoredAccessToken();
     if (!token) {
-      if (consumeSessionInvalidated()) {
-        setRecoveryNotice(SESSION_RECOVERY_MESSAGE);
-      }
+      validatedTokenRef.current = null;
+      validatedUserIdRef.current = null;
+      setWorkspaceKey("anon");
+      setRecoveryNotice(consumeSessionInvalidated() ? SESSION_RECOVERY_MESSAGE : null);
       setGate("login");
       return;
     }
-    // Keep the signed-in shell mounted during later rechecks so navigation and
-    // cross-tab storage writes do not flash the boot screen.
-    if (gateRef.current !== "ready") {
+    const tokenChanged = validatedTokenRef.current !== null && validatedTokenRef.current !== token;
+    // Keep the signed-in shell mounted for same-session rechecks. If another
+    // tab replaced the token, hide the previous workspace until /auth/me returns.
+    if (gateRef.current !== "ready" || tokenChanged) {
       setGate("boot");
     }
     const result = await checkStoredSession();
     if (seq !== validateSeq.current) return;
     if (result.status === "authenticated") {
+      setWorkspaceKey((current) => (current === result.user.id ? current : result.user.id));
+      validatedTokenRef.current = getStoredAccessToken();
+      validatedUserIdRef.current = result.user.id;
       setRecoveryNotice(null);
       setGate("ready");
       return;
@@ -65,7 +73,14 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       setGate("unavailable");
       return;
     }
-    setRecoveryNotice(SESSION_RECOVERY_MESSAGE);
+    validatedTokenRef.current = null;
+    validatedUserIdRef.current = null;
+    setWorkspaceKey("anon");
+    if (result.status === "missing") {
+      setRecoveryNotice(consumeSessionInvalidated() ? SESSION_RECOVERY_MESSAGE : null);
+    } else {
+      setRecoveryNotice(SESSION_RECOVERY_MESSAGE);
+    }
     setGate("login");
   }, [bearer, isOauthDone]);
 
@@ -120,7 +135,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   }
 
   return (
-    <InputModeProvider>
+    <InputModeProvider key={workspaceKey}>
       <div className="appShell">
         <aside className="sidebar">
           <div className="brandMark">StudyFlows</div>

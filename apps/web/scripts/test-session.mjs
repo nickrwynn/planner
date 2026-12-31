@@ -188,6 +188,18 @@ await test("T-AUTH-01-012c tokenless 401 does not clear a later login", async ()
   assert.equal(auth.getStoredAccessToken(), "new-token");
 });
 
+await test("remote clear still marks the session invalidated", async () => {
+  auth.setAuthSession("old-token", { id: "u1", email: "a@test.dev" });
+  const request = session.captureSessionRequestContext();
+  // Another tab can remove the token without bumping this tab's generation.
+  localStorage.removeItem("aos_access_token");
+  localStorage.removeItem("aos_auth_user");
+  session.consumeSessionInvalidated();
+  const cleared = session.handleUnauthorizedResponse(401, "Invalid bearer token", request);
+  assert.equal(cleared, false);
+  assert.equal(session.consumeSessionInvalidated(), true);
+});
+
 await test("StudyFlows session 401 clears current session", async () => {
   auth.setAuthSession("good-token", { id: "u1", email: "a@test.dev" });
   const request = session.captureSessionRequestContext();

@@ -71,7 +71,12 @@ export function handleUnauthorizedResponse(
   // Only the session that actually sent the failed request may be cleared.
   // A tokenless request must not wipe a login that completed afterwards,
   // including a login in another tab where generation is independent.
-  if (request.token !== current) return false;
+  if (request.token !== current) {
+    // Another tab already removed this session. Keep the recovery notice,
+    // but do not clear a newer token that replaced it.
+    if (request.token && !current) sessionInvalidated = true;
+    return false;
+  }
   if (!current) return false;
   sessionInvalidated = true;
   clearAuthSession();
