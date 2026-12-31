@@ -91,6 +91,28 @@ def test_close_restatement_is_not_capped_as_a_copy(client):
     assert restatement["score"] > copied["score"]
 
 
+def test_short_source_explanation_is_not_capped_as_a_copy(client):
+    explained = client.post(
+        "/study-flows/score",
+        json={
+            "source_text": "Light absorption",
+            "student_text": (
+                "Light absorption matters because chlorophyll captures light and the plant "
+                "then makes glucose from carbon dioxide and water."
+            ),
+        },
+    ).json()
+    embedded = client.post(
+        "/study-flows/score",
+        json={
+            "source_text": "the cell",
+            "student_text": "Photosynthesis stores energy in the cellular structures of the leaf.",
+        },
+    ).json()
+    assert explained["score"] > 0.45
+    assert embedded["verbatim_penalty"] == 0
+
+
 def test_relationship_markers_need_source_overlap(client):
     res = client.post(
         "/study-flows/score",

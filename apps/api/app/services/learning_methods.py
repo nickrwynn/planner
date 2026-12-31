@@ -68,13 +68,16 @@ def score_summary_rubric(*, source_text: str, student_text: str) -> dict:
     coverage = len(source & student) / max(len(source), 1)
     # Correctness hypothesis: student tokens that also appear in the source.
     correctness = len(source & student) / max(len(student), 1)
+    raw_correctness = correctness
     source_len = max(len((source_text or "").strip()), 1)
     student_len = len((student_text or "").strip())
     length_ratio = min(student_len / source_len, 1.0)
     verbatim_penalty = 0.0
     source_norm = re.sub(r"\s+", " ", re.sub(r"[^a-z0-9\s]+", " ", (source_text or "").lower())).strip()
     student_norm = re.sub(r"\s+", " ", re.sub(r"[^a-z0-9\s]+", " ", (student_text or "").lower())).strip()
-    copied_source = bool(source_norm) and source_norm in student_norm
+    copied_source = bool(source_norm) and re.search(
+        rf"(?:^|\s){re.escape(source_norm)}(?:\s|$)", student_norm
+    ) is not None
     if coverage >= 0.85 and length_ratio > 0.6 and (correctness >= 0.65 or copied_source):
         verbatim_penalty = min(0.4, max(correctness, coverage) - 0.7)
         correctness = max(0.0, correctness - verbatim_penalty)
@@ -95,7 +98,7 @@ def score_summary_rubric(*, source_text: str, student_text: str) -> dict:
         + RUBRIC_WEIGHTS["misconceptions"] * (1.0 - misconceptions)
         + RUBRIC_WEIGHTS["clarity"] * clarity
     )
-    if copied_source:
+    if copied_source and raw_correctness >= 0.65:
         # Token overlap rewards copies. Keep a detected copy below a paraphrased summary.
         score = min(score, 0.45)
     if verbatim_penalty >= 0.15:
