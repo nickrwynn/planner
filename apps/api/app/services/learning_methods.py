@@ -72,14 +72,15 @@ def score_summary_rubric(*, source_text: str, student_text: str) -> dict:
     student_len = len((student_text or "").strip())
     length_ratio = min(student_len / source_len, 1.0)
     verbatim_penalty = 0.0
-    if correctness > 0.85 and coverage > 0.85 and length_ratio > 0.6:
-        verbatim_penalty = min(0.4, (correctness - 0.7) * length_ratio)
+    if coverage >= 0.85 and length_ratio > 0.6 and correctness >= 0.65:
+        verbatim_penalty = min(0.4, max(correctness, coverage) - 0.7)
         correctness = max(0.0, correctness - verbatim_penalty)
     relationship_markers = {"because", "therefore", "causes", "depends", "implies", "related"}
     if student & relationship_markers and coverage >= 0.2:
         relationships = min(1.0, coverage + 0.3)
     else:
-        relationships = min(1.0, coverage)
+        # Without relational language, keep this factor below the coaching threshold.
+        relationships = min(0.3, coverage)
     misconception_markers = {"always", "never", "only"}
     unsupported_absolutes = (student & misconception_markers) - source
     misconceptions = 0.4 if unsupported_absolutes and coverage < 0.4 else 0.0
@@ -133,7 +134,7 @@ def _knows_prerequisite(known: list[str], prerequisite: str) -> bool:
         have = _normalize_phrase(item)
         if not have:
             continue
-        if needed == have or needed in have or have in needed:
+        if needed == have:
             return True
         have_tokens = set(have.split())
         if needed_tokens and needed_tokens <= have_tokens:
@@ -144,9 +145,9 @@ def _knows_prerequisite(known: list[str], prerequisite: str) -> bool:
 def diagnose_prerequisites(*, topic: str, known: list[str], failed_item: str | None = None) -> dict:
     haystack = f"{topic or ''} {failed_item or ''}".lower()
     needed: list[str] = []
-    if "linear independence" in haystack and not _knows_prerequisite(known, "linear combination"):
+    if re.search(r"\blinear independence\b", haystack) and not _knows_prerequisite(known, "linear combination"):
         needed.append("linear combination")
-    if "photosynthesis" in haystack and not _knows_prerequisite(known, "chlorophyll"):
+    if re.search(r"\bphotosynthesis\b", haystack) and not _knows_prerequisite(known, "chlorophyll"):
         needed.append("chlorophyll")
     return {
         "topic": topic,

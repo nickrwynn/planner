@@ -121,6 +121,46 @@ def test_definitional_absolutes_are_not_automatic_misconceptions(client):
     assert "always or never" not in res["feedback"].lower()
 
 
+def test_prerequisite_matching_rejects_partial_and_embedded_phrases(client):
+    partial = client.post(
+        "/learning/prerequisites",
+        json={"topic": "linear independence", "known": ["linear"]},
+    )
+    assert partial.json()["ready"] is False
+    embedded = client.post(
+        "/learning/prerequisites",
+        json={"topic": "linear independence", "known": ["nonlinear combination"]},
+    )
+    assert embedded.json()["ready"] is False
+    topic = client.post(
+        "/learning/prerequisites",
+        json={"topic": "nonlinear independence", "known": ["vectors"]},
+    )
+    assert topic.json()["missing_prerequisites"] == []
+
+
+def test_summary_without_relationships_gets_connection_feedback(client):
+    res = client.post(
+        "/study-flows/score",
+        json={
+            "source_text": "Linear independence means no vector is a combination of the others.",
+            "student_text": "A group stays independent when each vector adds a direction the others cannot already make.",
+        },
+    ).json()
+    assert res["coverage"] >= 0.35
+    assert "connect" in res["feedback"].lower()
+
+
+def test_padded_copy_still_gets_verbatim_penalty(client):
+    source = "Linear independence means no vector is a combination of the others."
+    padded = client.post(
+        "/study-flows/score",
+        json={"source_text": source, "student_text": source + " Extra words here."},
+    ).json()
+    assert padded["verbatim_penalty"] > 0
+    assert "own words" in padded["feedback"].lower()
+
+
 def test_no_fixed_learning_styles(client):
     body = client.get("/learning/knowledge-types").json()
     assert body["learning_styles"] is None
