@@ -137,6 +137,17 @@ def test_graph_state_and_ownership(client, db_session):
     ).status_code == 404
 
 
+def test_successful_outcome_wins_over_failed_event_type(client):
+    concept = client.post("/learning/graph/nodes", json={"node_type": "concept", "title": "Outcome"}).json()
+    client.post(
+        "/learning/events",
+        json={"concept_id": concept["id"], "event_type": "assessment_failed", "outcome": "passed"},
+    )
+    state = client.get(f"/learning/state/{concept['id']}").json()
+    assert state["last_review_at"]
+    assert state["stability_hours"] > 24
+
+
 def test_failed_success_event_does_not_refresh_retention(client):
     concept = client.post("/learning/graph/nodes", json={"node_type": "concept", "title": "Limits"}).json()
     client.post(

@@ -144,7 +144,9 @@ def rebuild_state(db: Session, *, user: User, concept_id: UUID, commit: bool = T
     ]
     mastery = estimate_mastery(payload)
     state = db.execute(
-        select(LearnerState).where(LearnerState.user_id == user.id, LearnerState.concept_id == concept_id)
+        select(LearnerState)
+        .where(LearnerState.user_id == user.id, LearnerState.concept_id == concept_id)
+        .with_for_update()
     ).scalar_one_or_none()
     if not state:
         state = LearnerState(user_id=user.id, concept_id=concept_id, stability_hours=24.0)
@@ -158,10 +160,11 @@ def rebuild_state(db: Session, *, user: User, concept_id: UUID, commit: bool = T
         etype = str(event.event_type or "")
         if outcome in {"skipped", "abandoned", "incomplete"} or etype in {"activity_skipped", "activity_abandoned"}:
             continue
-        failed = outcome == "failed" or etype == "assessment_failed"
+        success_outcome = outcome in {"passed", "success", "completed_independent"}
+        # An explicit successful outcome wins over a failed event type.
+        failed = outcome == "failed" or (etype == "assessment_failed" and not success_outcome)
         success = (not failed) and (
-            outcome in {"passed", "success", "completed_independent"}
-            or etype in {"assessment_passed", "concept_demonstrated"}
+            success_outcome or etype in {"assessment_passed", "concept_demonstrated"}
         )
         if success:
             successes += 1
@@ -193,16 +196,24 @@ def rebuild_state(db: Session, *, user: User, concept_id: UUID, commit: bool = T
     state.explanation = mastery["explanation"]
     db.add(state)
     try:
-        if commit:
-            db.commit()
-            db.refresh(state)
-        else:
+        with db.begin_nested():
             db.flush()
     except IntegrityError:
-        db.rollback()
-        if not commit:
+        # Nested rollback keeps a flushed learning event in the outer transaction.
+        existing = db.execute(
+            select(LearnerState).where(LearnerState.user_id == user.id, LearnerState.concept_id == concept_id)
+        ).scalar_one_or_none()
+        if existing is None:
             raise
-        return rebuild_state(db, user=user, concept_id=concept_id, commit=True)
+        return rebuild_state(db, user=user, concept_id=concept_id, commit=commit)
+    latest_count = db.execute(
+        select(LearningEvent.id).where(LearningEvent.user_id == user.id, LearningEvent.concept_id == concept_id)
+    ).all()
+    if len(latest_count) != len(events):
+        return rebuild_state(db, user=user, concept_id=concept_id, commit=commit)
+    if commit:
+        db.commit()
+        db.refresh(state)
     return state
 
 
