@@ -8,6 +8,7 @@ import { clearAuthSession, getStoredAuthUser, isBearerAuthMode, type AuthUser } 
 
 const TABS = [
   { href: "/", label: "Dashboard" },
+  { href: "/paths", label: "Paths" },
   { href: "/courses", label: "Courses" },
   { href: "/calendar", label: "Calendar" },
   { href: "/resources", label: "Resources" },

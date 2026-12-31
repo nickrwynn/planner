@@ -21,6 +21,7 @@ from app.schemas.canvas import CanvasConnectRequest, CanvasStatusRead, CanvasSyn
 from app.services.canvas_client import CanvasAPIError, CanvasClient, normalize_canvas_base_url
 from app.services import canvas_oauth
 from app.services import jobs as job_service
+from app.services.learning_paths import ensure_path_for_course
 from app.services.resource_lifecycle import record_resource_event, transition_resource_lifecycle
 from app.services.secret_crypto import decrypt_secret, encrypt_secret
 from app.services.section_notebooks import ensure_section_notebook
@@ -1597,6 +1598,7 @@ def sync_canvas(db: Session, *, user: User, redis: Redis) -> CanvasSyncResult:
         try:
             course = _upsert_course(db, user=user, canvas_course=canvas_course)
             db.flush()
+            ensure_path_for_course(db, course=course)
             courses_upserted += 1
             course_id = canvas_course.get("id")
             if course_id is not None:

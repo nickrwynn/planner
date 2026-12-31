@@ -17,6 +17,9 @@ class Notebook(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     course_id: Mapped[UUID | None] = mapped_column(
         ForeignKey("courses.id", ondelete="SET NULL"), index=True, nullable=True
     )
+    learning_path_id: Mapped[UUID | None] = mapped_column(
+        ForeignKey("learning_paths.id", ondelete="SET NULL"), index=True, nullable=True
+    )
     parent_id: Mapped[UUID | None] = mapped_column(
         ForeignKey("notebooks.id", ondelete="SET NULL"), index=True, nullable=True
     )

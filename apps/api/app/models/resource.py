@@ -71,6 +71,9 @@ class Resource(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     course_id: Mapped[UUID | None] = mapped_column(
         ForeignKey("courses.id", ondelete="SET NULL"), index=True, nullable=True
     )
+    learning_path_id: Mapped[UUID | None] = mapped_column(
+        ForeignKey("learning_paths.id", ondelete="SET NULL"), index=True, nullable=True
+    )
 
     # Set for files that were embedded in another resource, e.g. the PDFs and
     # images attached to a Canvas page. Top-level resources leave this null.

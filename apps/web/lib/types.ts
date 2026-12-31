@@ -1,3 +1,24 @@
+export type LearningPath = {
+  id: string;
+  user_id: string;
+  title: string;
+  description?: string | null;
+  kind: string;
+  status: string;
+  source: string;
+  source_type?: string | null;
+  source_ref?: string | null;
+  source_institution?: string | null;
+  legacy_course_id?: string | null;
+  code?: string | null;
+  term?: string | null;
+  color?: string | null;
+  objectives?: string[] | null;
+  weekly_minutes_budget?: number | null;
+  created_at: string;
+  updated_at: string;
+};
+
 export type Course = {
   id: string;
   user_id: string;
