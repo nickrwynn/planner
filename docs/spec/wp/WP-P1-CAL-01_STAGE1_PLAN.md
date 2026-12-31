@@ -47,7 +47,7 @@ SF-CAL-011 (personalized duration learning) is owned by WP-P2-INT-02B. This pack
 - `docs/spec/wp/WP-P1-CAL-01_STAGE3_EVIDENCE.md`
 - `docs/spec/wp/WP-P1-CAL-01_OWNER_RUNBOOK.md`
 - `apps/api/requirements.txt` (ortools + protobuf pin only)
-- `apps/api/alembic/versions/0026_calendar_scheduling_domain.py`
+- `apps/api/alembic/versions/0027_calendar_scheduling_domain.py`
 - `apps/api/app/models/calendar.py`
 - `apps/api/app/db/base.py` (model imports)
 - `apps/api/app/schemas/calendar.py`
@@ -109,7 +109,7 @@ Existing API tests must still pass. Do not skip.
 
 ## 6. Rollback
 
-Downgrade `0026`. Drop calendar scheduling tables. Existing `tasks` and manual calendar remain. Revert the commits.
+Downgrade `0027`. Drop calendar scheduling tables. Existing `tasks` and manual calendar remain. Revert the commits.
 
 ## 7. Stage 2 acceptance
 
