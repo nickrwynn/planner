@@ -19,6 +19,8 @@ export default function LearningPathsPage() {
   const [paths, setPaths] = useState<LearningPath[]>([]);
   const [title, setTitle] = useState("");
   const [kind, setKind] = useState("general");
+  const [draftTitle, setDraftTitle] = useState("");
+  const [draftKind, setDraftKind] = useState("general");
   const [nl, setNl] = useState("");
   const [draft, setDraft] = useState<PathDraft | null>(null);
   const [priorKnowledge, setPriorKnowledge] = useState("");
@@ -63,8 +65,8 @@ export default function LearningPathsPage() {
     try {
       const next = await apiPost<PathDraft>("/learning-paths/draft-from-nl", { message: nl.trim() });
       setDraft(next);
-      setTitle(next.title);
-      setKind(next.kind || "general");
+      setDraftTitle(next.title);
+      setDraftKind(next.kind || "general");
       setPriorKnowledge(next.prior_knowledge || "");
       setPrerequisites((next.prerequisites || []).join("\n"));
       setCurriculum((next.curriculum || []).join("\n"));
@@ -79,9 +81,9 @@ export default function LearningPathsPage() {
     if (!draft) return;
     try {
       await apiPost("/learning-paths", {
-        title: title.trim() || draft.title,
+        title: draftTitle.trim() || draft.title,
         description: draft.description,
-        kind,
+        kind: draftKind,
         objectives: draft.objectives,
         prior_knowledge: priorKnowledge.trim() || null,
         prerequisites: splitLines(prerequisites),
@@ -128,8 +130,8 @@ export default function LearningPathsPage() {
           <label>
             Title
             <input
-              value={title}
-              onChange={(e) => setTitle(e.target.value)}
+              value={draftTitle}
+              onChange={(e) => setDraftTitle(e.target.value)}
               aria-label="Draft title"
               style={{ display: "block", width: "100%" }}
             />
@@ -137,8 +139,8 @@ export default function LearningPathsPage() {
           <label>
             Kind
             <select
-              value={kind}
-              onChange={(e) => setKind(e.target.value)}
+              value={draftKind}
+              onChange={(e) => setDraftKind(e.target.value)}
               aria-label="Draft kind"
               style={{ display: "block" }}
             >

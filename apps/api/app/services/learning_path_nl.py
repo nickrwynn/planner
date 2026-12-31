@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import math
 import re
+from copy import deepcopy
 from dataclasses import dataclass, field
 
 from app.ai.llm import chat_completion, is_llm_configured
@@ -33,9 +35,17 @@ _WORD_HOURS_RE = re.compile(
     re.IGNORECASE,
 )
 _KNOW_RE = re.compile(
-    r"(?:i already know|i know|familiar with)\s+(.+?)(?:\.| but |$)",
+    r"(?:i already know|i know|familiar with)\s+(.+?)(?:\.(?=(?-i:\s+[A-Z])|\s*$)| but |$)",
     re.IGNORECASE,
 )
+ALLOWED_KINDS = {
+    "general",
+    "academic_course",
+    "creative",
+    "language",
+    "physical",
+    "certification",
+}
 _LIMITED_RE = re.compile(
     r"limited\s+(.+?)\s+experience",
     re.IGNORECASE,
@@ -96,7 +106,7 @@ def parse_path_request(message: str) -> PathDraft:
         kind = "language"
     elif _has_any_word(lowered, ("piano", "photo", "guitar", "creative")):
         kind = "creative"
-    elif _has_any_word(lowered, ("ski", "skiing", "fitness", "physical")):
+    elif _has_any_word(lowered, ("ski", "skiing", "fitness")):
         kind = "physical"
     elif _has_any_word(lowered, ("certification", "exam")):
         kind = "certification"
@@ -139,42 +149,49 @@ def maybe_enrich_draft(draft: PathDraft, message: str) -> PathDraft:
         + UNTRUSTED_SYSTEM_RULE
     )
     user = wrap_untrusted_source(source_id="NL", text=message, header="User request:")
+    working = deepcopy(draft)
     try:
         result = chat_completion(system=system, user=user, grounding="general")
         obj = parse_llm_json_object(result.content)
         if not isinstance(obj, dict):
             raise ValueError("Model enrichment was not a JSON object")
-        title = str(obj.get("title") or draft.title).strip() or draft.title
-        draft.title = title[:200]
+        title = str(obj.get("title") or working.title).strip() or working.title
+        working.title = title[:200]
         if obj.get("description"):
-            draft.description = str(obj["description"])
+            working.description = str(obj["description"])
         if obj.get("kind"):
-            draft.kind = str(obj["kind"])[:40]
+            kind = str(obj["kind"]).strip().lower()
+            if kind in ALLOWED_KINDS:
+                working.kind = kind
         if isinstance(obj.get("objectives"), list):
-            draft.objectives = [str(x) for x in obj["objectives"] if str(x).strip()]
+            working.objectives = [str(x) for x in obj["objectives"] if str(x).strip()]
         if obj.get("prior_knowledge"):
-            draft.prior_knowledge = str(obj["prior_knowledge"])
+            working.prior_knowledge = str(obj["prior_knowledge"])
         if isinstance(obj.get("prerequisites"), list):
-            draft.prerequisites = [str(x) for x in obj["prerequisites"] if str(x).strip()]
+            working.prerequisites = [str(x) for x in obj["prerequisites"] if str(x).strip()]
         if isinstance(obj.get("curriculum"), list):
-            draft.curriculum = [str(x) for x in obj["curriculum"] if str(x).strip()]
+            working.curriculum = [str(x) for x in obj["curriculum"] if str(x).strip()]
         if obj.get("weekly_minutes_budget") is not None:
             try:
-                draft.weekly_minutes_budget = int(obj["weekly_minutes_budget"])
+                minutes = int(obj["weekly_minutes_budget"])
+                if 0 <= minutes <= 10080:
+                    working.weekly_minutes_budget = minutes
             except (TypeError, ValueError):
                 pass
         if obj.get("estimated_effort_hours") is not None:
             try:
-                draft.estimated_effort_hours = float(obj["estimated_effort_hours"])
+                hours = float(obj["estimated_effort_hours"])
+                if math.isfinite(hours) and hours >= 0:
+                    working.estimated_effort_hours = hours
             except (TypeError, ValueError):
                 pass
         if isinstance(obj.get("assumptions"), list):
-            draft.assumptions = [str(x) for x in obj["assumptions"] if str(x).strip()]
-            draft.assumptions.append("StudyFlows will not enroll you in or purchase an external course.")
+            working.assumptions = [str(x) for x in obj["assumptions"] if str(x).strip()]
+            working.assumptions.append("StudyFlows will not enroll you in or purchase an external course.")
         if isinstance(obj.get("recommended_templates"), list):
-            draft.recommended_templates = [str(x) for x in obj["recommended_templates"] if str(x).strip()]
-        draft.provider = result.provider
-        return draft
+            working.recommended_templates = [str(x) for x in obj["recommended_templates"] if str(x).strip()]
+        working.provider = result.provider
+        return working
     except Exception:
         draft.assumptions.append("Model enrichment failed; deterministic draft shown.")
         return draft

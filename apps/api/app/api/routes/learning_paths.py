@@ -56,10 +56,9 @@ def draft_learning_path_from_nl(
                 capability="curriculum",
                 plan="free",
             )
-        except AIBudgetExceeded as exc:
-            raise HTTPException(status_code=429, detail=exc.detail) from exc
-        except AIBudgetUnavailable as exc:
-            raise HTTPException(status_code=503, detail=exc.detail) from exc
+        except (AIBudgetExceeded, AIBudgetUnavailable):
+            draft.assumptions.append("AI enrichment skipped; deterministic draft shown.")
+            return LearningPathDraft.model_validate(draft_to_dict(draft))
         last_llm = None
         try:
             with ai_request_context(
@@ -76,7 +75,7 @@ def draft_learning_path_from_nl(
             if status == "ok":
                 try:
                     enforce_completed_request_caps(total_tokens=total_tokens, cost_usd=cost)
-                except AIBudgetExceeded as exc:
+                except AIBudgetExceeded:
                     finalize_ai_usage(
                         db,
                         reservation,
@@ -89,7 +88,9 @@ def draft_learning_path_from_nl(
                         cost_usd=cost,
                         metadata_json={"cap_exceeded": True},
                     )
-                    raise HTTPException(status_code=429, detail=exc.detail) from exc
+                    draft = parse_path_request(payload.message)
+                    draft.assumptions.append("AI enrichment skipped; deterministic draft shown.")
+                    return LearningPathDraft.model_validate(draft_to_dict(draft))
             finalize_ai_usage(
                 db,
                 reservation,

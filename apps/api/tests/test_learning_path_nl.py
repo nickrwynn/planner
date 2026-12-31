@@ -69,6 +69,17 @@ def test_nl_parser_keeps_abbreviations_and_safe_kinds(client):
     assert example["kind"] != "certification"
     exam = client.post("/learning-paths/draft-from-nl", json={"message": "I want to prepare for the exam"}).json()
     assert exam["kind"] == "certification"
+    chemistry = client.post(
+        "/learning-paths/draft-from-nl",
+        json={"message": "I want to learn physical chemistry"},
+    ).json()
+    assert chemistry["kind"] != "physical"
+    prior = client.post(
+        "/learning-paths/draft-from-nl",
+        json={"message": "I want to learn APIs. I already know Node.js and U.S. history."},
+    ).json()
+    assert "Node.js" in (prior["prior_knowledge"] or "")
+    assert "U.S. history" in (prior["prior_knowledge"] or "")
 
 
 def test_nl_enrichment_falls_back_on_non_object_json(client, monkeypatch):
@@ -135,3 +146,50 @@ def test_nl_enrichment_copies_effort_and_finalizes_usage(client, db_session, mon
     assert rows
     assert all(row.status != "reserved" for row in rows)
     assert any(row.total_tokens == 14 for row in rows)
+
+
+def test_nl_enrichment_rejects_nonfinite_and_out_of_range_numbers(client, monkeypatch):
+    class _Fake:
+        content = (
+            '{"title":"FPGA development","kind":"NOT_A_KIND","estimated_effort_hours":"inf",'
+            '"weekly_minutes_budget":20000}'
+        )
+        provider = "cursor"
+        model_name = "auto"
+        input_tokens = 4
+        output_tokens = 4
+        total_tokens = 8
+
+    def _complete(**kwargs):
+        from app.ai.context import get_ai_context
+
+        fake = _Fake()
+        ctx = get_ai_context()
+        if ctx is not None:
+            ctx.last_llm = fake
+        return fake
+
+    monkeypatch.setattr("app.api.routes.learning_paths.is_llm_configured", lambda: True)
+    monkeypatch.setattr("app.services.learning_path_nl.is_llm_configured", lambda: True)
+    monkeypatch.setattr("app.services.learning_path_nl.chat_completion", _complete)
+    res = client.post("/learning-paths/draft-from-nl", json={"message": FPGA_NUMERIC})
+    assert res.status_code == 200
+    body = res.json()
+    assert body["kind"] == "general"
+    assert body["weekly_minutes_budget"] == 360
+    assert body["estimated_effort_hours"] == 48
+
+
+def test_nl_draft_falls_back_when_ai_cap_is_reached(client, db_session, monkeypatch):
+    from app.core.config import get_settings
+
+    monkeypatch.setenv("AI_FREE_TIER_DAILY_REQUEST_CAP", "0")
+    get_settings.cache_clear()
+    monkeypatch.setattr("app.api.routes.learning_paths.is_llm_configured", lambda: True)
+    res = client.post("/learning-paths/draft-from-nl", json={"message": FPGA_NUMERIC})
+    assert res.status_code == 200
+    body = res.json()
+    assert body["saved"] is False
+    assert body["provider"] == "deterministic"
+    assert any("deterministic draft" in a.lower() for a in body["assumptions"])
+    get_settings.cache_clear()
