@@ -10,8 +10,10 @@ from app.ai.json_utils import parse_llm_json_object
 from app.ai.untrusted import UNTRUSTED_SYSTEM_RULE, wrap_untrusted_source
 
 
+# End a title at a sentence period, but keep dotted abbreviations such as U.S. and A.I.
+_SENTENCE_END = r"(?<!(?-i:\.[A-Za-z]))\.(?=(?-i:\s+[A-Za-z])|\s*$)"
 _LEARN_RE = re.compile(
-    r"(?:i want to |i'd like to |help me )?(?:learn|study|prepare for)\s+(.+?)(?:(?<!(?-i:\b[A-Z]))\.(?=(?-i:\s+[A-Z])|\s*$)|[\n\r]|$)",
+    rf"(?:i want to |i'd like to |help me )?(?:learn|study|prepare for)\s+(.+?)(?:{_SENTENCE_END}|[\n\r]|$)",
     re.IGNORECASE,
 )
 _HOURS_RE = re.compile(
@@ -35,7 +37,7 @@ _WORD_HOURS_RE = re.compile(
     re.IGNORECASE,
 )
 _KNOW_RE = re.compile(
-    r"(?:i already know|i know|(?<!not )(?<!un)familiar with)\s+(.+?)(?:(?<!(?-i:\b[A-Z]))\.(?=(?-i:\s+[A-Z])|\s*$)| but |[\n\r]|$)",
+    rf"(?:i already know|i know|(?<!not )(?<!un)familiar with)\s+(.+?)(?:{_SENTENCE_END}| but |[\n\r]|$)",
     re.IGNORECASE,
 )
 ALLOWED_KINDS = {
@@ -97,10 +99,16 @@ def parse_path_request(message: str) -> PathDraft:
         hours = 10080 / 60
     prior = None
     for know in _KNOW_RE.finditer(text):
-        prefix = text[max(0, know.start() - 32) : know.start()].lower()
-        if re.search(r"\bnot\b(?:\s+\w+){0,3}\s*$", prefix) or prefix.endswith("un"):
+        clause_start = max(text.rfind(".", 0, know.start()), text.rfind("\n", 0, know.start()), 0)
+        prefix = text[clause_start : know.start()].lower()
+        captured = know.group(1).strip(" .,")
+        if (
+            re.search(r"\b(?:not|never|no|nothing|unsure|uncertain)\b", prefix)
+            or prefix.endswith("un")
+            or re.match(r"(?:nothing|none|no|little|not)\b", captured, re.IGNORECASE)
+        ):
             continue
-        prior = know.group(1).strip(" .,")
+        prior = captured
         break
     prerequisites: list[str] = []
     limited = _LIMITED_RE.search(text)
