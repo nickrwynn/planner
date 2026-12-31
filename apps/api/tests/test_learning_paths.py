@@ -212,3 +212,77 @@ def test_new_course_resource_gets_learning_path(client, db_session):
     row = db_session.get(Resource, UUID(created.json()["id"]))
     assert row is not None
     assert str(row.learning_path_id) == path["id"]
+
+
+def test_canvas_collapse_keeps_children_moved_to_kept_course(db_session):
+    from datetime import UTC, datetime, timedelta
+
+    from app.services.canvas_sync import _collapse_duplicate_canvas_courses
+
+    user = _mk_user(db_session, "collapse-keep@test.dev")
+    older = datetime.now(UTC) - timedelta(days=1)
+    keep = Course(
+        user_id=user.id,
+        name="Keep Canvas",
+        source_type="canvas",
+        source_ref="canvas-dup",
+        created_at=older,
+    )
+    dup = Course(
+        user_id=user.id,
+        name="Dup Canvas",
+        source_type="canvas",
+        source_ref="canvas-dup",
+    )
+    db_session.add_all([keep, dup])
+    db_session.commit()
+    db_session.refresh(keep)
+    db_session.refresh(dup)
+    keep_path = ensure_path_for_course(db_session, course=keep)
+    ensure_path_for_course(db_session, course=dup)
+    resource = Resource(
+        user_id=user.id,
+        course_id=dup.id,
+        title="Moved notes",
+        resource_type="note",
+    )
+    notebook = Notebook(user_id=user.id, course_id=dup.id, title="Moved notebook")
+    db_session.add_all([resource, notebook])
+    db_session.commit()
+    db_session.refresh(resource)
+    db_session.refresh(notebook)
+
+    removed = _collapse_duplicate_canvas_courses(db_session, user=user)
+    db_session.commit()
+    db_session.refresh(resource)
+    db_session.refresh(notebook)
+    db_session.refresh(keep_path)
+
+    assert removed == 1
+    assert resource.course_id == keep.id
+    assert notebook.course_id == keep.id
+    assert resource.learning_path_id == keep_path.id
+    assert notebook.learning_path_id == keep_path.id
+
+
+def test_ensure_path_links_resources_left_unattached(db_session):
+    user = _mk_user(db_session, "unlinked-canvas@test.dev")
+    course = Course(user_id=user.id, name="Partial sync", source_type="canvas", source_ref="partial-1")
+    db_session.add(course)
+    db_session.commit()
+    db_session.refresh(course)
+    resource = Resource(
+        user_id=user.id,
+        course_id=course.id,
+        title="Imported before failure",
+        resource_type="file",
+    )
+    db_session.add(resource)
+    db_session.commit()
+    db_session.refresh(resource)
+    assert resource.learning_path_id is None
+
+    path = ensure_path_for_course(db_session, course=course)
+    db_session.commit()
+    db_session.refresh(resource)
+    assert resource.learning_path_id == path.id

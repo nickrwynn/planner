@@ -426,6 +426,8 @@ def _collapse_duplicate_canvas_courses(db: Session, *, user: User) -> int:
                 for kid in kids:
                     kid.course_id = keep.id
                     db.add(kid)
+            # Sessions disable autoflush, so persist the move before archive queries the duplicate.
+            db.flush()
             archive_path_for_deleted_course(db, course=dup)
             db.delete(dup)
             removed += 1
@@ -1598,6 +1600,7 @@ def sync_canvas(db: Session, *, user: User, redis: Redis) -> CanvasSyncResult:
         raise
 
     for canvas_course in canvas_courses:
+        course = None
         try:
             course = _upsert_course(db, user=user, canvas_course=canvas_course)
             db.flush()
@@ -1798,6 +1801,11 @@ def sync_canvas(db: Session, *, user: User, redis: Redis) -> CanvasSyncResult:
             ensure_path_for_course(db, course=course)
         except Exception as exc:  # noqa: BLE001
             errors.append(f"course={canvas_course.get('id')}: {exc}")
+            if course is not None:
+                try:
+                    ensure_path_for_course(db, course=course)
+                except Exception as attach_exc:  # noqa: BLE001
+                    errors.append(f"path link course={canvas_course.get('id')}: {attach_exc}")
 
     try:
         _collapse_duplicate_canvas_courses(db, user=user)
