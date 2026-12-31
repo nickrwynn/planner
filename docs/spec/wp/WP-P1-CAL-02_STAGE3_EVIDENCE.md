@@ -2,7 +2,7 @@
 
 **Package:** WP-P1-CAL-02  
 **Branch:** `cursor/wp-p1-cal-02-6299`  
-**Baseline:** `8c9cca9` (REL-01 on `main`)  
+**Baseline:** `b7a7d07` (UX-01 on `main`)  
 **Environment:** local Python 3.12.3 SQLite; web typecheck/lint. Unexecuted CI is not marked passed.
 
 ## Commands and results
@@ -33,5 +33,5 @@ Playwright `e2e/calendar-assistant.spec.ts` was added and not executed on this V
 ## Limitations
 
 - Deterministic parser covers the listed fixtures, not unrestricted English.
-- REL-01 is on `main`. The `api_tests` count pin is 358. No new Alembic revision; the single head is `0030` after billing `0029`.
+- UX-01 is on `main`. The `api_tests` count pin is 358. The dev e2e pin is 83. No new Alembic revision; the single head is `0030` after billing `0029`.
 - Duration matching uses the duration sentence only. Approval stores the multiplied `estimated_minutes`. Undo removes intent-created tasks and restores prior estimates.
