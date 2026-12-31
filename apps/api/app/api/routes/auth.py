@@ -57,8 +57,8 @@ def register(payload: AuthCredentials, db: Session = Depends(get_db_from_request
     settings = get_settings()
 
     if existing is not None:
-        # Allow claiming the seed/dev account once (password_hash still null).
-        if existing.password_hash:
+        # Production must not let an unauthenticated register claim a passwordless row.
+        if existing.password_hash or settings.is_production_profile():
             raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Account already exists — sign in instead")
         existing.password_hash = hash_password(password)
         if payload.name and payload.name.strip():
@@ -93,9 +93,15 @@ def login(payload: AuthCredentials, db: Session = Depends(get_db_from_request)):
             detail="No account with that email — create an account first (or point the app at your hosted API)",
         )
     if not user.password_hash:
+        settings = get_settings()
+        detail = (
+            "This account cannot sign in until an authorized recovery sets a password"
+            if settings.is_production_profile()
+            else "This account has no password yet — use Create account to claim it"
+        )
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="This account has no password yet — use Create account to claim it",
+            detail=detail,
         )
     if not verify_password(payload.password, user.password_hash):
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Incorrect password")

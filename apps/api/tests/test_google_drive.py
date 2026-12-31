@@ -8,15 +8,19 @@ from app.services import google_oauth
 from app.services.google_drive import _guess_mime, _is_listable_mime
 
 
-def test_google_oauth_state_roundtrip(monkeypatch):
+def test_google_oauth_state_roundtrip(db_session, monkeypatch):
     monkeypatch.setenv("AUTH_JWT_SECRET", "test-secret-for-google-oauth-state-32chars")
     from app.core.config import get_settings
+    from app.models.user import User
 
     get_settings.cache_clear()
-    user_id = uuid4()
-    state = google_oauth.create_oauth_state(user_id=user_id, return_to="/courses/x/resources")
-    claims = google_oauth.parse_oauth_state(state)
-    assert claims["sub"] == str(user_id)
+    user = User(email="google-state@test.dev", name="Google State")
+    db_session.add(user)
+    db_session.commit()
+    db_session.refresh(user)
+    state = google_oauth.create_oauth_state(db=db_session, user_id=user.id, return_to="/courses/x/resources")
+    claims = google_oauth.parse_oauth_state(state, db=db_session)
+    assert claims["sub"] == str(user.id)
     assert claims["purpose"] == "google_oauth"
     assert claims["return_to"] == "/courses/x/resources"
     get_settings.cache_clear()

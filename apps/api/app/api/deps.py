@@ -53,6 +53,8 @@ def get_current_user(
             if settings.auth_jwt_audience:
                 decode_kwargs["audience"] = settings.auth_jwt_audience
             claims = jwt.decode(**decode_kwargs)
+            if claims.get("purpose") != "access":
+                raise ValueError("Invalid token purpose")
             sub = claims.get("sub")
             if not sub:
                 raise ValueError("Missing sub claim")

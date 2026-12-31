@@ -65,6 +65,7 @@ def test_auth_me_rejects_expired_token(client, db_session, monkeypatch):
     token = jwt.encode(
         {
             "sub": str(user.id),
+            "purpose": "access",
             "iat": int((now - timedelta(hours=2)).timestamp()),
             "exp": int((now - timedelta(minutes=1)).timestamp()),
         },

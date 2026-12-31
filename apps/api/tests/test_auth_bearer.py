@@ -30,6 +30,7 @@ def test_bearer_auth_requires_valid_jwt(client, db_session, monkeypatch):
     now = datetime.now(UTC)
     claims = {
         "sub": str(user.id),
+        "purpose": "access",
         "iat": int(now.timestamp()),
         "exp": int((now + timedelta(minutes=5)).timestamp()),
         "iss": "planner-api",
