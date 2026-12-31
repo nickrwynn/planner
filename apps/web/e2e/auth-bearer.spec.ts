@@ -204,8 +204,4 @@ test.describe("production-equivalent bearer auth", () => {
       await contextB.close();
     }
   });
-
-  test("disposable negative control", async () => {
-    expect(false).toBeTruthy();
-  });
 });
