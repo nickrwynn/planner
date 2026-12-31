@@ -23,6 +23,7 @@ class Settings(BaseSettings):
     auth_mode: str = "bearer"
     auth_jwt_secret: str = ""
     integrations_secret: str = ""
+    auth_oauth_state_secret: str = ""
     auth_jwt_algorithm: str = "HS256"
     auth_jwt_issuer: str | None = None
     auth_jwt_audience: str | None = None

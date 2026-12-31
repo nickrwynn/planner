@@ -48,6 +48,17 @@ def _assert_production_safe_settings(settings: Settings) -> None:
     if str(settings.storage_backend or "local").strip().lower() == "s3":
         errors.append("STORAGE_BACKEND=s3 is disabled in production until S3 retrieval and packaging are complete")
 
+    integrations = str(settings.integrations_secret or "").strip()
+    oauth_state = str(settings.auth_oauth_state_secret or "").strip()
+    if len(integrations) < 32 or any(marker in integrations.lower() for marker in weak_markers):
+        errors.append("INTEGRATIONS_SECRET must be a strong secret (>=32 chars, non-default) in production profile")
+    elif integrations == secret:
+        errors.append("INTEGRATIONS_SECRET must be distinct from AUTH_JWT_SECRET in production profile")
+    if len(oauth_state) < 32 or any(marker in oauth_state.lower() for marker in weak_markers):
+        errors.append("AUTH_OAUTH_STATE_SECRET must be a strong secret (>=32 chars, non-default) in production profile")
+    elif oauth_state == secret or oauth_state == integrations:
+        errors.append("AUTH_OAUTH_STATE_SECRET must be distinct from AUTH_JWT_SECRET and INTEGRATIONS_SECRET in production profile")
+
     if errors:
         raise RuntimeError("Invalid production configuration: " + "; ".join(errors))
 

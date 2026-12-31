@@ -177,6 +177,8 @@ REPO_REF=$RepoRef
 PUBLIC_ORIGIN=$origin
 INIT_PG_PASSWORD=$initPg
 INIT_JWT_SECRET=$initJwt
+INIT_INTEGRATIONS_SECRET=$(New-AppSecret 48)
+INIT_OAUTH_STATE_SECRET=$(New-AppSecret 48)
 INIT_CURSOR_API_KEY=$CursorApiKey
 "@
 [IO.File]::WriteAllText($remoteEnvLocal, $remoteEnv.Replace("`r`n", "`n"))

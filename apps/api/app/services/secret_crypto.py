@@ -12,7 +12,17 @@ def _derive_key(raw: str) -> bytes:
     return hashlib.sha256(raw.encode("utf-8")).digest()
 
 
-def _candidate_secrets() -> list[str]:
+def _primary_secret() -> str:
+    settings = get_settings()
+    raw = (settings.integrations_secret or "").strip()
+    if raw:
+        return raw
+    if settings.is_production_profile():
+        raise RuntimeError("INTEGRATIONS_SECRET is required in production profile")
+    return (settings.auth_jwt_secret or "dev-integrations-secret").strip()
+
+
+def _legacy_secrets() -> list[str]:
     settings = get_settings()
     values: list[str] = []
     candidates = [settings.integrations_secret, settings.auth_jwt_secret]
@@ -22,13 +32,7 @@ def _candidate_secrets() -> list[str]:
         raw = str(candidate or "").strip()
         if raw and raw not in values:
             values.append(raw)
-    if not values:
-        values.append("dev-integrations-secret")
     return values
-
-
-def _primary_secret() -> str:
-    return _candidate_secrets()[0]
 
 
 def _crypt(data: bytes, key: bytes, nonce: bytes) -> bytes:
@@ -41,7 +45,7 @@ def _crypt(data: bytes, key: bytes, nonce: bytes) -> bytes:
 
 
 def encrypt_secret(plaintext: str) -> str:
-    """Encrypt a short secret for at-rest storage (solo/dev)."""
+    """Encrypt a short secret for at-rest storage."""
     key = _derive_key(_primary_secret())
     data = plaintext.encode("utf-8")
     nonce = os.urandom(16)
@@ -63,7 +67,7 @@ def _decrypt_with_key(token: str, key: bytes) -> str:
 
 def decrypt_secret(token: str) -> str:
     last_error: Exception | None = None
-    for raw in _candidate_secrets():
+    for raw in _legacy_secrets():
         try:
             return _decrypt_with_key(token, _derive_key(raw))
         except Exception as exc:  # noqa: BLE001

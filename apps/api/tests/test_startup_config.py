@@ -13,6 +13,8 @@ def _set_valid_prod_env(monkeypatch) -> None:
     monkeypatch.setenv("APP_ENV", "production")
     monkeypatch.setenv("AUTH_MODE", "bearer")
     monkeypatch.setenv("AUTH_JWT_SECRET", "0123456789abcdef0123456789abcdef")
+    monkeypatch.setenv("INTEGRATIONS_SECRET", "abcdef0123456789abcdef0123456789")
+    monkeypatch.setenv("AUTH_OAUTH_STATE_SECRET", "fedcba9876543210fedcba9876543210")
     monkeypatch.setenv("CORS_ORIGINS", "https://app.example.com")
     monkeypatch.setenv("RATE_LIMIT_ENABLED", "true")
 
