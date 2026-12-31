@@ -70,6 +70,10 @@ def _frozen_sessions(problem: SchedulingProblem) -> list[Interval]:
         if session.completed or session.locked:
             frozen.append(session)
             continue
+        if not session.task_id:
+            # Unassigned work sessions are not regenerated from task chunks.
+            frozen.append(session)
+            continue
         if problem.scope == "find_a_spot":
             frozen.append(session)
             continue
@@ -172,14 +176,10 @@ def solve(problem: SchedulingProblem) -> SolveResult:
                     if task.earliest_start is not None and slots[idx] < ensure_utc(task.earliest_start):
                         blocked = True
                         break
-                    window_start, window_end = _scope_window(problem)
-                    if problem.scope in {"today", "week", "local"} and not (
-                        slots[idx] >= window_start and slot_end <= window_end + slot_delta
-                    ):
-                        # Allow placement in the regeneration window; tasks may still use later horizon
-                        # for everything/find_a_spot. For today/week/local keep new work inside the window
-                        # unless the task cannot otherwise fit — still constrain to horizon via slots.
-                        if slots[idx] < window_start or slots[idx] >= window_end:
+                    if problem.scope in {"today", "week", "local"}:
+                        window_start, window_end = _scope_window(problem)
+                        # New work must start and finish inside the regeneration window.
+                        if slots[idx] < window_start or slot_end > window_end:
                             blocked = True
                             break
                 if blocked:

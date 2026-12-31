@@ -135,8 +135,7 @@ def snapshot_calendar(db: Session, *, user: User, reason: str) -> ScheduleSnapsh
         },
     )
     db.add(snap)
-    db.commit()
-    db.refresh(snap)
+    db.flush()
     return snap
 
 
@@ -296,10 +295,15 @@ def build_problem_from_db(db: Session, *, user: User, req: SolveRequest) -> Sche
                 preserved_sessions.append(b)
             elif req.scope in {"today", "week", "local"}:
                 start = ensure_utc(b.start_at)
-                window_end = ensure_utc(req.horizon_start) + (
-                    timedelta(days=1) if req.scope == "today" else timedelta(days=7) if req.scope == "week" else timedelta(hours=12)
-                )
-                if start < ensure_utc(req.horizon_start) or start >= window_end:
+                window_start = ensure_utc(req.horizon_start)
+                window_end = ensure_utc(req.horizon_end)
+                if req.scope == "today":
+                    window_end = min(window_end, window_start + timedelta(days=1))
+                elif req.scope == "week":
+                    window_end = min(window_end, window_start + timedelta(days=7))
+                else:
+                    window_end = min(window_end, window_start + timedelta(hours=12))
+                if start < window_start or start >= window_end:
                     preserved_sessions.append(b)
         done_minutes = 0
         for b in preserved_sessions:
@@ -313,7 +317,8 @@ def build_problem_from_db(db: Session, *, user: User, req: SolveRequest) -> Sche
                 completed=b.completed,
                 kind=b.kind,
             )
-            cover_end = max(ensure_utc(req.horizon_end), ensure_utc(b.start_at) + timedelta(days=400))
+            # Count only occurrences that belong to this solve, not an unbounded future series.
+            cover_end = max(ensure_utc(req.horizon_end), ensure_utc(b.end_at))
             for occ in expand_recurrence(
                 interval, ensure_utc(b.start_at), cover_end, b.recurrence_rule, tz_name=state.timezone
             ):
@@ -526,10 +531,20 @@ def approve_proposal(db: Session, *, user: User, proposal: ScheduleProposal, exp
 
     snapshot_calendar(db, user=user, reason="pre_approve")
     try:
-        existing = [b for b in list_blocks(db, user=user) if b.kind == "work_session" and not b.locked and not b.completed]
-        for block in existing:
+        existing_sessions = [b for b in list_blocks(db, user=user) if b.kind == "work_session"]
+        existing_by_id = {str(b.id): b for b in existing_sessions}
+        kept_ids = {str(s.get("block_id")) for s in sessions if s.get("block_id")}
+        for block in existing_sessions:
+            if block.locked or block.completed:
+                continue
+            if str(block.id) in kept_ids:
+                # Preserved sessions keep their stored row, including recurrence and buffers.
+                continue
             db.delete(block)
         for s in sessions:
+            block_id = s.get("block_id")
+            if block_id and str(block_id) in existing_by_id:
+                continue
             if s.get("locked") or s.get("completed"):
                 continue
             task_id = s.get("task_id") or None
@@ -579,15 +594,20 @@ def undo_last(db: Session, *, user: User) -> CalendarState:
             .order_by(ScheduleSnapshot.created_at.desc(), ScheduleSnapshot.calendar_version.desc())
         ).scalars()
     )
-    undoable = [snap for snap in snaps if snap.reason != "pre_restore"]
-    if not undoable:
+    if not snaps:
         raise ValueError("nothing to undo")
-    target = undoable[0]
+    target = snaps[0]
     state = restore_snapshot(
-        db, user=user, snapshot=target, expected_version=None, record_pre_restore=False
+        db,
+        user=user,
+        snapshot=target,
+        expected_version=None,
+        record_pre_restore=False,
+        commit=False,
     )
     db.delete(target)
     db.commit()
+    db.refresh(state)
     return state
 
 
@@ -598,6 +618,7 @@ def restore_snapshot(
     snapshot: ScheduleSnapshot,
     expected_version: int | None,
     record_pre_restore: bool = True,
+    commit: bool = True,
 ) -> CalendarState:
     state = get_or_create_state(db, user=user)
     if expected_version is not None and expected_version != state.calendar_version:
@@ -657,11 +678,14 @@ def restore_snapshot(
                     successor_task_id=UUID(dep["successor_task_id"]),
                 )
             )
-        db.commit()
+        bump_version(db, user=user, reason="restore", detail={"snapshot_id": str(snapshot.id)}, commit=False)
+        if commit:
+            db.commit()
+            db.refresh(state)
     except Exception:
         db.rollback()
         raise
-    return bump_version(db, user=user, reason="restore", detail={"snapshot_id": str(snapshot.id)})
+    return state
 
 
 def get_snapshot_for_user(db: Session, *, user: User, snapshot_id: UUID) -> ScheduleSnapshot | None:
