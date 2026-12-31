@@ -132,6 +132,14 @@ def test_rollback_keeps_existing_env_and_health_gate():
     assert "--renew-anon-volumes" in deploy
 
 
+def test_verify_release_checks_health_through_web_origin():
+    makefile = _read("Makefile")
+    verify = makefile.split("verify-release:", 1)[1]
+    assert "docker-compose.prod.yml" in verify
+    assert "http://127.0.0.1:3000/backend/health" in verify
+    assert "http://localhost:8000/health" not in verify
+
+
 def test_last_deploy_json_is_gitignored():
     gitignore = _read(".gitignore")
     assert "infra/aws/last-deploy.json" in gitignore
