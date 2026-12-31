@@ -90,3 +90,44 @@ def test_learning_events_are_owned(client, db_session):
     other = client.get("/learning-events", headers={"X-User-Id": str(u2.id)})
     assert other.status_code == 200
     assert other.json() == []
+
+
+def test_learning_event_rejects_foreign_references_and_forged_provenance(client, db_session):
+    owner = User(email="evt-owner@test.dev", name="owner")
+    other = User(email="evt-other@test.dev", name="other")
+    db_session.add_all([owner, other])
+    db_session.commit()
+    db_session.refresh(owner)
+    db_session.refresh(other)
+    path = client.post(
+        "/learning-paths",
+        json={"title": "Owner path"},
+        headers={"X-User-Id": str(owner.id)},
+    ).json()
+    stolen = client.post(
+        "/learning-events",
+        json={
+            "event_type": "method_started",
+            "learning_path_id": path["id"],
+            "provenance": "system",
+        },
+        headers={"X-User-Id": str(other.id)},
+    )
+    assert stolen.status_code == 404
+    missing = client.post(
+        "/learning-events",
+        json={"event_type": "method_started", "template_id": "00000000-0000-0000-0000-000000000001"},
+        headers={"X-User-Id": str(owner.id)},
+    )
+    assert missing.status_code == 404
+    created = client.post(
+        "/learning-events",
+        json={
+            "event_type": "method_started",
+            "learning_path_id": path["id"],
+            "provenance": "system",
+        },
+        headers={"X-User-Id": str(owner.id)},
+    )
+    assert created.status_code == 200
+    assert created.json()["provenance"] == "user"

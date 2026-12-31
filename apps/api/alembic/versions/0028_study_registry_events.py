@@ -52,6 +52,14 @@ def upgrade() -> None:
     )
     op.create_index("ix_studyflow_templates_user_id", "studyflow_templates", ["user_id"])
     op.create_index("ix_studyflow_templates_learning_path_id", "studyflow_templates", ["learning_path_id"])
+    op.create_index(
+        "uq_studyflow_default_family",
+        "studyflow_templates",
+        ["subject_family"],
+        unique=True,
+        postgresql_where=sa.text("is_default IS TRUE AND user_id IS NULL"),
+        sqlite_where=sa.text("is_default = 1 AND user_id IS NULL"),
+    )
 
     op.create_table(
         "studyflow_template_versions",
@@ -112,6 +120,7 @@ def downgrade() -> None:
     op.drop_table("studyflow_template_methods")
     op.drop_index("ix_studyflow_template_versions_template_id", table_name="studyflow_template_versions")
     op.drop_table("studyflow_template_versions")
+    op.drop_index("uq_studyflow_default_family", table_name="studyflow_templates")
     op.drop_index("ix_studyflow_templates_learning_path_id", table_name="studyflow_templates")
     op.drop_index("ix_studyflow_templates_user_id", table_name="studyflow_templates")
     op.drop_table("studyflow_templates")

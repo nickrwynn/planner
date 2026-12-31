@@ -88,8 +88,18 @@ def create_learning_event(
     db: Session = Depends(get_db_from_request),
     user=Depends(get_current_user),
 ):
-    event = registry.record_event(db, user=user, payload=payload.model_dump())
-    return {"id": str(event.id), "event_type": event.event_type, "assistance_level": event.assistance_level}
+    data = payload.model_dump()
+    data.pop("provenance", None)
+    try:
+        event = registry.record_event(db, user=user, payload=data, provenance="user")
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    return {
+        "id": str(event.id),
+        "event_type": event.event_type,
+        "assistance_level": event.assistance_level,
+        "provenance": event.provenance,
+    }
 
 
 @router.get("/learning-events")

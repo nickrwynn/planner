@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from uuid import UUID
 
-from sqlalchemy import JSON, Boolean, ForeignKey, Integer, String, UniqueConstraint
+from sqlalchemy import JSON, Boolean, ForeignKey, Index, Integer, String, UniqueConstraint, text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base_class import Base
@@ -11,6 +11,15 @@ from app.models._mixins import TimestampMixin, UUIDPrimaryKeyMixin
 
 class StudyFlowTemplate(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     __tablename__ = "studyflow_templates"
+    __table_args__ = (
+        Index(
+            "uq_studyflow_default_family",
+            "subject_family",
+            unique=True,
+            sqlite_where=text("is_default = 1 AND user_id IS NULL"),
+            postgresql_where=text("is_default IS TRUE AND user_id IS NULL"),
+        ),
+    )
 
     user_id: Mapped[UUID | None] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True, nullable=True)
     learning_path_id: Mapped[UUID | None] = mapped_column(

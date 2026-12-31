@@ -3,9 +3,11 @@ from __future__ import annotations
 from uuid import UUID
 
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.models.learning_event import LearningEvent
+from app.models.learning_path import LearningPath
 from app.models.study_method import StudyMethod
 from app.models.study_template import StudyFlowTemplate, StudyFlowTemplateMethod, StudyFlowTemplateVersion
 from app.models.user import User
@@ -145,7 +147,12 @@ def ensure_registry(db: Session) -> None:
         )
         if existing:
             continue
-        db.add(StudyMethod(version=1, **item))
+        try:
+            with db.begin_nested():
+                db.add(StudyMethod(version=1, **item))
+                db.flush()
+        except IntegrityError:
+            continue
     db.flush()
     for family in SUBJECT_FAMILIES:
         existing = (
@@ -161,36 +168,41 @@ def ensure_registry(db: Session) -> None:
         )
         if existing:
             continue
-        template = StudyFlowTemplate(
-            user_id=None,
-            name=f"{family.replace('_', ' ').title()} default",
-            subject_family=family,
-            is_default=True,
-            current_version=1,
-        )
-        db.add(template)
-        db.flush()
-        version = StudyFlowTemplateVersion(
-            template_id=template.id,
-            version=1,
-            stages_json=[{"key": key, "label": label} for key, label in STAGES],
-        )
-        db.add(version)
-        db.flush()
-        placements = _default_placements(family)
-        for stage_key, methods in placements.items():
-            for idx, method_id in enumerate(methods):
-                db.add(
-                    StudyFlowTemplateMethod(
-                        template_version_id=version.id,
-                        method_id=method_id,
-                        method_version=1,
-                        stage_key=stage_key,
-                        sort_order=idx,
-                        enabled=True,
-                        config_json={},
-                    )
+        try:
+            with db.begin_nested():
+                template = StudyFlowTemplate(
+                    user_id=None,
+                    name=f"{family.replace('_', ' ').title()} default",
+                    subject_family=family,
+                    is_default=True,
+                    current_version=1,
                 )
+                db.add(template)
+                db.flush()
+                version = StudyFlowTemplateVersion(
+                    template_id=template.id,
+                    version=1,
+                    stages_json=[{"key": key, "label": label} for key, label in STAGES],
+                )
+                db.add(version)
+                db.flush()
+                placements = _default_placements(family)
+                for stage_key, methods in placements.items():
+                    for idx, method_id in enumerate(methods):
+                        db.add(
+                            StudyFlowTemplateMethod(
+                                template_version_id=version.id,
+                                method_id=method_id,
+                                method_version=1,
+                                stage_key=stage_key,
+                                sort_order=idx,
+                                enabled=True,
+                                config_json={},
+                            )
+                        )
+                db.flush()
+        except IntegrityError:
+            continue
     db.commit()
 
 
@@ -287,11 +299,21 @@ def template_detail(db: Session, *, user: User, template_id: UUID) -> dict | Non
     }
 
 
-def record_event(db: Session, *, user: User, payload: dict) -> LearningEvent:
+def record_event(db: Session, *, user: User, payload: dict, provenance: str = "user") -> LearningEvent:
+    learning_path_id = payload.get("learning_path_id")
+    if learning_path_id is not None:
+        path = db.get(LearningPath, learning_path_id)
+        if path is None or path.user_id != user.id:
+            raise ValueError("Learning path not found")
+    template_id = payload.get("template_id")
+    if template_id is not None:
+        template = db.get(StudyFlowTemplate, template_id)
+        if template is None or template.user_id not in (None, user.id):
+            raise ValueError("Template not found")
     event = LearningEvent(
         user_id=user.id,
-        learning_path_id=payload.get("learning_path_id"),
-        template_id=payload.get("template_id"),
+        learning_path_id=learning_path_id,
+        template_id=template_id,
         template_version=payload.get("template_version"),
         method_id=payload.get("method_id"),
         method_version=payload.get("method_version"),
@@ -301,7 +323,7 @@ def record_event(db: Session, *, user: User, payload: dict) -> LearningEvent:
         assessment_json=payload.get("assessment"),
         active_duration_ms=payload.get("active_duration_ms"),
         evidence_json=payload.get("evidence"),
-        provenance=payload.get("provenance") or "user",
+        provenance=provenance,
         score=payload.get("score"),
     )
     db.add(event)
