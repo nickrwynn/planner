@@ -23,8 +23,12 @@ def oauth_configured() -> bool:
 
 def _state_secret() -> str:
     settings = get_settings()
-    raw = (settings.integrations_secret or settings.auth_jwt_secret or "dev-integrations-secret").strip()
-    return raw
+    raw = (settings.auth_oauth_state_secret or "").strip()
+    if raw:
+        return raw
+    if settings.is_production_profile():
+        raise CanvasAPIError("AUTH_OAUTH_STATE_SECRET is required in production profile")
+    return (settings.integrations_secret or settings.auth_jwt_secret or "dev-integrations-secret").strip()
 
 
 def create_oauth_state(*, user_id: UUID, base_url: str) -> str:
