@@ -81,18 +81,14 @@ jobs:
           echo "$COLLECT"
           COUNT=$(printf '%s\n' "$COLLECT" | sed -n 's/^\([0-9][0-9]*\) tests\? collected.*/\1/p' | tail -n1)
           echo "api_collected=${COUNT}"
-          test "$COUNT" -eq 220
+          test "$COUNT" -eq 222
         working-directory: apps/api
 
       - name: Run API tests
         run: |
           set -euo pipefail
           python -m pytest -q | tee /tmp/api-tests.log
-<<<<<<< HEAD
-          grep -E '216 passed' /tmp/api-tests.log
-=======
-          grep -E '219 passed' /tmp/api-tests.log
->>>>>>> 0e4a96e (Update CI API test count for learning demand coverage.)
+          grep -E '222 passed' /tmp/api-tests.log
         working-directory: apps/api
 
       - name: Run release-critical API reliability suite
