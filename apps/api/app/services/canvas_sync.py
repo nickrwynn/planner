@@ -1792,6 +1792,7 @@ def sync_canvas(db: Session, *, user: User, redis: Redis) -> CanvasSyncResult:
                     syllabi_upserted += 1
             except Exception as exc:  # noqa: BLE001
                 errors.append(f"syllabus course={course_id}: {exc}")
+            ensure_path_for_course(db, course=course)
         except Exception as exc:  # noqa: BLE001
             errors.append(f"course={canvas_course.get('id')}: {exc}")
 

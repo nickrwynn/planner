@@ -9,6 +9,7 @@ from app.models.course import Course
 from app.models.resource import Resource
 from app.models.user import User
 from app.schemas.resource import ResourceCreate, ResourceUpdate
+from app.services.learning_paths import attach_course_child
 
 
 def list_resources(
@@ -48,6 +49,8 @@ def create_resource(db: Session, *, user: User, data: ResourceCreate) -> Resourc
     payload.pop("storage_path", None)
     resource = Resource(user_id=user.id, **payload)
     db.add(resource)
+    db.flush()
+    attach_course_child(db, user_id=user.id, course_id=resource.course_id, child=resource)
     db.commit()
     db.refresh(resource)
     return resource

@@ -3,14 +3,18 @@ from __future__ import annotations
 from uuid import UUID
 
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
 from app.models.course import Course
+from app.models.integration_credential import IntegrationCredential
 from app.models.learning_path import LearningPath
 from app.models.notebook import Notebook
 from app.models.resource import Resource
+from app.models.study_artifact import StudyArtifact
 from app.models.study_flow import StudyFlow
+from app.models.task import Task
 from app.models.user import User
 from app.schemas.course import CourseUpdate
 from app.schemas.learning_path import LearningPathCreate, LearningPathRead, LearningPathUpdate
@@ -60,10 +64,22 @@ def get_path(db: Session, *, user: User, path_id: UUID) -> LearningPath | None:
     )
 
 
-def _institution_for_course(course: Course) -> str | None:
-    if (course.source_type or "") == "canvas":
-        return (get_settings().canvas_default_base_url or "").strip() or None
-    return None
+def _institution_for_course(db: Session, course: Course) -> str | None:
+    if (course.source_type or "") != "canvas":
+        return None
+    cred = (
+        db.execute(
+            select(IntegrationCredential).where(
+                IntegrationCredential.user_id == course.user_id,
+                IntegrationCredential.provider == "canvas",
+            )
+        )
+        .scalars()
+        .first()
+    )
+    if cred and (cred.base_url or "").strip():
+        return cred.base_url.strip()
+    return (get_settings().canvas_default_base_url or "").strip() or None
 
 
 def ensure_path_for_course(db: Session, *, course: Course) -> LearningPath:
@@ -72,7 +88,7 @@ def ensure_path_for_course(db: Session, *, course: Course) -> LearningPath:
         .scalars()
         .first()
     )
-    institution = _institution_for_course(course)
+    institution = _institution_for_course(db, course)
     source = "canvas" if (course.source_type or "") == "canvas" else "manual"
     if existing:
         existing.title = course.name
@@ -84,8 +100,6 @@ def ensure_path_for_course(db: Session, *, course: Course) -> LearningPath:
         existing.source_ref = course.source_ref
         existing.source_institution = institution
         existing.kind = "academic_course"
-        if existing.status == "archived":
-            existing.status = "active"
         db.add(existing)
         _associate_course_children(db, course=course, path=existing)
         return existing
@@ -110,6 +124,17 @@ def ensure_path_for_course(db: Session, *, course: Course) -> LearningPath:
     return path
 
 
+def attach_course_child(db: Session, *, user_id: UUID, course_id: UUID | None, child) -> None:
+    if course_id is None:
+        return
+    course = db.get(Course, course_id)
+    if course is None or course.user_id != user_id:
+        return
+    path = ensure_path_for_course(db, course=course)
+    child.learning_path_id = path.id
+    db.add(child)
+
+
 def _associate_course_children(db: Session, *, course: Course, path: LearningPath) -> None:
     for resource in db.execute(select(Resource).where(Resource.course_id == course.id)).scalars():
         if resource.user_id != course.user_id:
@@ -130,14 +155,22 @@ def _associate_course_children(db: Session, *, course: Course, path: LearningPat
 
 def backfill_paths_for_user(db: Session, *, user: User) -> int:
     created = 0
-    courses = db.execute(select(Course).where(Course.user_id == user.id)).scalars().all()
-    for course in courses:
+    course_ids = list(db.execute(select(Course.id).where(Course.user_id == user.id)).scalars().all())
+    for course_id in course_ids:
+        course = db.get(Course, course_id)
+        if course is None:
+            continue
         before = (
             db.execute(select(LearningPath.id).where(LearningPath.legacy_course_id == course.id))
             .scalars()
             .first()
         )
-        ensure_path_for_course(db, course=course)
+        try:
+            with db.begin_nested():
+                ensure_path_for_course(db, course=course)
+                db.flush()
+        except IntegrityError:
+            continue
         if before is None:
             created += 1
     db.commit()
@@ -169,6 +202,8 @@ def create_path(db: Session, *, user: User, data: LearningPathCreate) -> Learnin
 
 def update_path(db: Session, *, path: LearningPath, data: LearningPathUpdate) -> LearningPath:
     patch = data.model_dump(exclude_unset=True)
+    if path.legacy_course_id and "kind" in patch and patch["kind"] != "academic_course":
+        raise ValueError("Course-backed learning paths must keep kind academic_course")
     mapping = {
         "objectives": "objectives_json",
         "prerequisites": "prerequisites_json",
@@ -178,7 +213,7 @@ def update_path(db: Session, *, path: LearningPath, data: LearningPathUpdate) ->
         setattr(path, mapping.get(key, key), value)
     db.add(path)
 
-    if path.legacy_course_id and path.kind == "academic_course":
+    if path.legacy_course_id:
         course = db.get(Course, path.legacy_course_id)
         if course and course.user_id == path.user_id:
             if "title" in patch:
@@ -201,11 +236,33 @@ def archive_path_for_deleted_course(db: Session, *, course: Course) -> None:
         .scalars()
         .first()
     )
-    if not path:
-        return
+    if path is None:
+        path = ensure_path_for_course(db, course=course)
+        db.flush()
+    _associate_course_children(db, course=course, path=path)
+    for resource in db.execute(select(Resource).where(Resource.course_id == course.id)).scalars():
+        resource.course_id = None
+        resource.learning_path_id = path.id
+        db.add(resource)
+    for notebook in db.execute(select(Notebook).where(Notebook.course_id == course.id)).scalars():
+        notebook.course_id = None
+        notebook.learning_path_id = path.id
+        db.add(notebook)
+    for flow in db.execute(select(StudyFlow).where(StudyFlow.course_id == course.id)).scalars():
+        flow.course_id = None
+        flow.learning_path_id = path.id
+        db.add(flow)
+    for task in db.execute(select(Task).where(Task.course_id == course.id)).scalars():
+        task.course_id = None
+        db.add(task)
+    for artifact in db.execute(select(StudyArtifact).where(StudyArtifact.course_id == course.id)).scalars():
+        artifact.course_id = None
+        db.add(artifact)
     path.status = "archived"
     path.legacy_course_id = None
     db.add(path)
+    db.flush()
+    db.expire(course, ["resources", "notebooks", "tasks"])
 
 
 def sync_course_update(db: Session, *, course: Course, data: CourseUpdate) -> None:

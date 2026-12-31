@@ -22,6 +22,7 @@ from app.schemas.study_flow import (
     StudyFlowScoreRead,
     StudyFlowStepRead,
 )
+from app.services.learning_paths import attach_course_child
 
 
 def utcnow() -> datetime:
@@ -149,6 +150,7 @@ def ensure_flow(db: Session, *, user: User, course: Course, data: StudyFlowEnsur
         )
         db.add(flow)
         db.flush()
+        attach_course_child(db, user_id=user.id, course_id=course.id, child=flow)
 
     run = (
         db.execute(

@@ -3,7 +3,10 @@ from __future__ import annotations
 from uuid import UUID
 
 from app.models.course import Course
+from app.models.integration_credential import IntegrationCredential
 from app.models.learning_path import LearningPath
+from app.models.notebook import Notebook
+from app.models.resource import Resource
 from app.models.user import User
 from app.services.learning_paths import backfill_paths_for_user, ensure_path_for_course
 
@@ -58,6 +61,13 @@ def test_course_update_syncs_path_facade(client):
 
 def test_course_delete_archives_path(client, db_session):
     course = client.post("/courses", json={"name": "Temp Course"}).json()
+    resource = client.post(
+        "/resources",
+        json={"title": "Keep notes", "course_id": course["id"], "resource_type": "note"},
+    )
+    assert resource.status_code == 200
+    notebook = client.post("/notebooks", json={"title": "Keep notebook", "course_id": course["id"]})
+    assert notebook.status_code == 200
     paths = client.get("/learning-paths").json()
     path_id = [p for p in paths if p["legacy_course_id"] == course["id"]][0]["id"]
     deleted = client.delete(f"/courses/{course['id']}")
@@ -66,6 +76,14 @@ def test_course_delete_archives_path(client, db_session):
     row = [p for p in archived if p["id"] == path_id][0]
     assert row["status"] == "archived"
     assert db_session.get(LearningPath, UUID(row["id"])) is not None
+    kept_resource = db_session.get(Resource, UUID(resource.json()["id"]))
+    kept_notebook = db_session.get(Notebook, UUID(notebook.json()["id"]))
+    assert kept_resource is not None
+    assert kept_notebook is not None
+    assert kept_resource.learning_path_id == UUID(path_id)
+    assert kept_notebook.learning_path_id == UUID(path_id)
+    assert kept_resource.course_id is None
+    assert kept_notebook.course_id is None
 
 
 def test_learning_path_ownership(client, db_session):
@@ -110,3 +128,63 @@ def test_path_create_does_not_create_course_or_enrollment(client):
     client.post("/learning-paths", json={"title": "Learn Spanish"})
     after = client.get("/courses").json()
     assert len(after) == len(before)
+
+
+def test_archived_academic_path_stays_archived(client):
+    course = client.post("/courses", json={"name": "Archive Me"}).json()
+    path = [p for p in client.get("/learning-paths").json() if p["legacy_course_id"] == course["id"]][0]
+    archived = client.post(f"/learning-paths/{path['id']}/archive")
+    assert archived.status_code == 200
+    listed = client.get("/learning-paths").json()
+    assert all(p["id"] != path["id"] for p in listed)
+    again = client.get(f"/learning-paths/{path['id']}").json()
+    assert again["status"] == "archived"
+    client.patch(f"/courses/{course['id']}", json={"name": "Still Archived"})
+    assert client.get(f"/learning-paths/{path['id']}").json()["status"] == "archived"
+
+
+def test_course_backed_kind_cannot_change(client):
+    course = client.post("/courses", json={"name": "Facade Course"}).json()
+    path = [p for p in client.get("/learning-paths").json() if p["legacy_course_id"] == course["id"]][0]
+    res = client.patch(f"/learning-paths/{path['id']}", json={"kind": "creative", "title": "Renamed"})
+    assert res.status_code == 422
+    kept = client.get(f"/learning-paths/{path['id']}").json()
+    assert kept["kind"] == "academic_course"
+    assert kept["title"] == "Facade Course"
+
+
+def test_canvas_institution_uses_credential_base_url(db_session):
+    user = _mk_user(db_session, "canvas-inst@test.dev")
+    db_session.add(
+        IntegrationCredential(
+            user_id=user.id,
+            provider="canvas",
+            base_url="https://canvas.example.edu",
+            token_encrypted="x",
+        )
+    )
+    course = Course(
+        user_id=user.id,
+        name="Canvas Course",
+        source_type="canvas",
+        source_ref="123",
+    )
+    db_session.add(course)
+    db_session.commit()
+    db_session.refresh(course)
+    path = ensure_path_for_course(db_session, course=course)
+    db_session.commit()
+    assert path.source_institution == "https://canvas.example.edu"
+
+
+def test_new_course_resource_gets_learning_path(client, db_session):
+    course = client.post("/courses", json={"name": "Assoc Course"}).json()
+    created = client.post(
+        "/resources",
+        json={"title": "Lecture", "course_id": course["id"], "resource_type": "note"},
+    )
+    assert created.status_code == 200
+    path = [p for p in client.get("/learning-paths").json() if p["legacy_course_id"] == course["id"]][0]
+    row = db_session.get(Resource, UUID(created.json()["id"]))
+    assert row is not None
+    assert str(row.learning_path_id) == path["id"]

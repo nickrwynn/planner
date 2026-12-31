@@ -32,6 +32,7 @@ from app.schemas.resource import (
 from app.services import courses as course_service
 from app.services import resources as resource_service
 from app.services import jobs as job_service
+from app.services.learning_paths import attach_course_child
 from app.services.resource_lifecycle import record_resource_event, transition_resource_lifecycle
 from app.services.resource_sections import list_resource_sections
 from app.services.resource_to_notes import send_resource_to_notes
@@ -198,6 +199,8 @@ async def upload_resource(
         chunking_version="char-v1",
     )
     db.add(resource)
+    db.flush()
+    attach_course_child(db, user_id=user.id, course_id=resource.course_id, child=resource)
     db.commit()
     db.refresh(resource)
     record_resource_event(
@@ -340,6 +343,8 @@ async def upload_resource_batch(
             chunking_version="char-v1",
         )
         db.add(resource)
+        db.flush()
+        attach_course_child(db, user_id=user.id, course_id=resource.course_id, child=resource)
         db.commit()
         db.refresh(resource)
         record_resource_event(

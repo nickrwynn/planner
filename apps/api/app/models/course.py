@@ -23,7 +23,7 @@ class Course(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     source_ref: Mapped[str | None] = mapped_column(String(200), nullable=True)
 
     user = relationship("User", back_populates="courses")
-    tasks = relationship("Task", back_populates="course", cascade="all,delete-orphan")
-    resources = relationship("Resource", back_populates="course", cascade="all,delete-orphan")
-    notebooks = relationship("Notebook", back_populates="course", cascade="all,delete-orphan")
+    tasks = relationship("Task", back_populates="course")
+    resources = relationship("Resource", back_populates="course")
+    notebooks = relationship("Notebook", back_populates="course")
 

@@ -127,9 +127,49 @@ def upgrade() -> None:
         WHERE learning_path_id IS NULL
         """
     )
+    op.execute(
+        """
+        UPDATE learning_paths
+        SET source_institution = (
+            SELECT ic.base_url
+            FROM integration_credentials ic
+            WHERE ic.user_id = learning_paths.user_id AND ic.provider = 'canvas'
+        )
+        WHERE source = 'canvas' AND source_institution IS NULL
+        """
+    )
+
+    _replace_course_fk("study_flows", nullable=True, ondelete="SET NULL")
+    _replace_course_fk("tasks", nullable=True, ondelete="SET NULL")
+
+
+def _fk_name(table: str, column: str) -> str | None:
+    inspector = sa.inspect(op.get_bind())
+    for fk in inspector.get_foreign_keys(table):
+        if column in (fk.get("constrained_columns") or []):
+            return fk.get("name")
+    return None
+
+
+def _replace_course_fk(table: str, *, nullable: bool, ondelete: str) -> None:
+    name = _fk_name(table, "course_id")
+    if name:
+        op.drop_constraint(name, table, type_="foreignkey")
+    op.alter_column(table, "course_id", existing_type=sa.Uuid(as_uuid=True), nullable=nullable)
+    op.create_foreign_key(
+        f"fk_{table}_course_id_courses",
+        table,
+        "courses",
+        ["course_id"],
+        ["id"],
+        ondelete=ondelete,
+    )
 
 
 def downgrade() -> None:
+    op.execute("DELETE FROM study_flows WHERE course_id IS NULL")
+    _replace_course_fk("study_flows", nullable=False, ondelete="CASCADE")
+    _replace_course_fk("tasks", nullable=True, ondelete="CASCADE")
     op.drop_index("ix_study_flows_learning_path_id", table_name="study_flows")
     op.drop_constraint("fk_study_flows_learning_path_id", "study_flows", type_="foreignkey")
     op.drop_column("study_flows", "learning_path_id")

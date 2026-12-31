@@ -54,7 +54,10 @@ def update_learning_path(
     path = path_service.get_path(db, user=user, path_id=path_id)
     if not path:
         raise HTTPException(status_code=404, detail="Learning path not found")
-    return path_service.to_read(path_service.update_path(db, path=path, data=payload))
+    try:
+        return path_service.to_read(path_service.update_path(db, path=path, data=payload))
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
 @router.post("/{path_id}/archive", response_model=LearningPathRead)
