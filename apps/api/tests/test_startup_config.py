@@ -92,6 +92,47 @@ def test_create_app_rejects_rate_limit_disabled_in_prod(monkeypatch):
         create_app()
 
 
+def test_create_app_rejects_s3_storage_in_prod(monkeypatch):
+    _set_valid_prod_env(monkeypatch)
+    monkeypatch.setenv("STORAGE_BACKEND", "s3")
+    monkeypatch.setenv("S3_BUCKET", "studyflows-test")
+    get_settings.cache_clear()
+
+    with pytest.raises(RuntimeError, match="STORAGE_BACKEND=s3 is disabled in production"):
+        create_app()
+
+
+def test_create_app_accepts_local_storage_in_prod(monkeypatch):
+    _set_valid_prod_env(monkeypatch)
+    monkeypatch.setenv("STORAGE_BACKEND", "local")
+    get_settings.cache_clear()
+
+    app = create_app()
+    assert app.title == "StudyFlows API"
+
+
+def test_create_app_allows_s3_storage_outside_prod(monkeypatch):
+    monkeypatch.setenv("APP_RUNTIME_PROFILE", "dev")
+    monkeypatch.setenv("APP_ENV", "dev")
+    monkeypatch.setenv("STORAGE_BACKEND", "s3")
+    get_settings.cache_clear()
+
+    app = create_app()
+    assert app.title == "StudyFlows API"
+
+
+def test_storage_factory_rejects_s3_in_prod(monkeypatch):
+    from app.services.storage import get_storage_service
+
+    _set_valid_prod_env(monkeypatch)
+    monkeypatch.setenv("STORAGE_BACKEND", "s3")
+    monkeypatch.setenv("S3_BUCKET", "studyflows-test")
+    get_settings.cache_clear()
+
+    with pytest.raises(RuntimeError, match="STORAGE_BACKEND=s3 is disabled in production"):
+        get_storage_service(get_settings())
+
+
 def test_create_app_accepts_prod_runtime_profile_with_dev_app_env(monkeypatch):
     _set_valid_prod_env(monkeypatch)
     monkeypatch.setenv("APP_ENV", "dev")

@@ -7,7 +7,8 @@ services:
       POSTGRES_USER: ${POSTGRES_USER}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
     ports:
-      - "${POSTGRES_PORT}:5432"
+      # Loopback only: do not publish Postgres on public VM interfaces.
+      - "127.0.0.1:${POSTGRES_PORT}:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
       - ./infra/postgres/pg_hba.conf:/etc/postgresql/pg_hba.conf:ro
@@ -15,7 +16,8 @@ services:
   redis:
     image: redis:7
     ports:
-      - "${REDIS_PORT}:6379"
+      # Loopback only: do not publish Redis on public VM interfaces.
+      - "127.0.0.1:${REDIS_PORT}:6379"
 
   api:
     build:
@@ -41,6 +43,7 @@ services:
       SENTENCE_TRANSFORMERS_MODEL: ${SENTENCE_TRANSFORMERS_MODEL:-}
       AUTH_MODE: ${AUTH_MODE:-bearer}
       AUTH_JWT_SECRET: ${AUTH_JWT_SECRET:-change-me}
+      AUTH_JWT_TTL_HOURS: ${AUTH_JWT_TTL_HOURS:-720}
       AUTH_JWT_ALGORITHM: ${AUTH_JWT_ALGORITHM:-HS256}
       AUTH_JWT_ISSUER: ${AUTH_JWT_ISSUER:-}
       AUTH_JWT_AUDIENCE: ${AUTH_JWT_AUDIENCE:-}
@@ -76,6 +79,9 @@ services:
     volumes:
       - ./apps/api:/app
       - ./data:/data
+      # `make test-api` runs pytest in this container. Mount outside /app so Docker
+      # does not create an empty apps/api/docker-compose.yml host mountpoint.
+      - ./docker-compose.yml:/docker-compose.yml:ro
     depends_on:
       - postgres
       - redis
