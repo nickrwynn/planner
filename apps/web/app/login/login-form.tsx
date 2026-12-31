@@ -45,7 +45,7 @@ async function postAuth(path: string, body: Record<string, string>): Promise<Aut
 /**
  * Two independent forms — no tab state. Sign in and Create account both always work.
  */
-export default function LoginForm() {
+export default function LoginForm({ notice }: { notice?: string | null }) {
   const [loginEmail, setLoginEmail] = useState("");
   const [loginPassword, setLoginPassword] = useState("");
   const [regName, setRegName] = useState("");
@@ -99,6 +99,11 @@ export default function LoginForm() {
       <div className="authCard">
         <h1>StudyFlows</h1>
         <p className="authLead">Sign in or create an account. Each person has their own Canvas and courses.</p>
+        {notice ? (
+          <div className="authError" data-testid="session-recovery-notice">
+            {notice}
+          </div>
+        ) : null}
 
         <form className="authForm" onSubmit={onSignIn}>
           <h2 className="authSectionTitle">Sign in</h2>
