@@ -16,6 +16,8 @@ fakeredis==2.23.3
 python-multipart==0.0.9
 # Optional S3 backend. Default STORAGE_BACKEND remains local.
 boto3==1.35.36
+# AES-GCM for integration credential encryption
+cryptography==43.0.1
 
 # Parsing/OCR (Phase 3)
 pypdf==4.3.1

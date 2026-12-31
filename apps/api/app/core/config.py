@@ -54,6 +54,7 @@ class Settings(BaseSettings):
     canvas_oauth_success_url: str = "http://localhost:3000/?canvas=connected"
     canvas_oauth_failure_url: str = "http://localhost:3000/courses?canvas=error"
     canvas_default_base_url: str = "https://canvas.tamu.edu"
+    canvas_allowed_hosts: str = "canvas.tamu.edu,.instructure.com"
     # Optional space-separated Canvas OAuth scopes. Leave empty for unscoped developer keys.
     canvas_oauth_scopes: str = ""
 

@@ -64,6 +64,7 @@ services:
       CANVAS_OAUTH_SUCCESS_URL: ${CANVAS_OAUTH_SUCCESS_URL:-http://localhost:3000/?canvas=connected}
       CANVAS_OAUTH_FAILURE_URL: ${CANVAS_OAUTH_FAILURE_URL:-http://localhost:3000/courses?canvas=error}
       CANVAS_DEFAULT_BASE_URL: ${CANVAS_DEFAULT_BASE_URL:-https://canvas.tamu.edu}
+      CANVAS_ALLOWED_HOSTS: ${CANVAS_ALLOWED_HOSTS:-canvas.tamu.edu,.instructure.com}
       CANVAS_OAUTH_SCOPES: ${CANVAS_OAUTH_SCOPES:-}
       GOOGLE_OAUTH_CLIENT_ID: ${GOOGLE_OAUTH_CLIENT_ID:-}
       GOOGLE_OAUTH_CLIENT_SECRET: ${GOOGLE_OAUTH_CLIENT_SECRET:-}
