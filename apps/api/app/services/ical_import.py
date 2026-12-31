@@ -123,7 +123,10 @@ def parse_ics(text: str, *, default_tz: str = "UTC") -> list[dict]:
         elif key == "STATUS":
             current["status"] = value.strip().upper()
         elif key == "EXDATE":
-            current.setdefault("exdates", []).append(_parse_ics_datetime(value, params, default_tz))
+            for part in value.split(","):
+                parsed_ex = _parse_ics_datetime(part, params, default_tz)
+                if parsed_ex:
+                    current.setdefault("exdates", []).append(parsed_ex)
         elif key == "RECURRENCE-ID":
             current["recurrence_id"] = _parse_ics_datetime(value, params, default_tz)
         elif key == "TZID" and "tzid" not in current:
@@ -142,14 +145,30 @@ def _safe_tz_name(name: str | None, fallback: str) -> str:
         return "UTC"
 
 
+def _rrule_parts(rule: str | None) -> dict[str, str]:
+    parts: dict[str, str] = {}
+    for item in str(rule or "").upper().split(";"):
+        if "=" in item:
+            key, value = item.split("=", 1)
+            parts[key] = value
+    return parts
+
+
 def _expand_monthly(event: dict, tz_name: str, horizon_end: datetime) -> list[dict]:
     start = event["start_at"]
     end = event["end_at"]
     duration = end - start
     tz = _tz(tz_name, "UTC")
     local = start.astimezone(tz)
+    parts = _rrule_parts(event.get("rrule"))
+    interval = max(1, int(parts["INTERVAL"])) if parts.get("INTERVAL", "").isdigit() else 1
+    count = int(parts["COUNT"]) if parts.get("COUNT", "").isdigit() else None
+    until = None
+    if parts.get("UNTIL"):
+        until = _parse_ics_datetime(parts["UNTIL"], {}, "UTC")
     out = []
     year, month = local.year, local.month
+    emitted = 0
     for _ in range(36):
         try:
             occ_local = local.replace(year=year, month=month)
@@ -157,16 +176,19 @@ def _expand_monthly(event: dict, tz_name: str, horizon_end: datetime) -> list[di
             occ_local = None
         if occ_local is not None:
             occ_start = occ_local.astimezone(timezone.utc)
-            if occ_start >= horizon_end:
+            if occ_start >= horizon_end or (until is not None and occ_start > until):
                 break
             item = dict(event)
             item["start_at"] = occ_start
             item["end_at"] = occ_start + duration
             item["occurrence_id"] = f"{event['uid']}:{occ_start.isoformat()}"
             out.append(item)
-        month += 1
-        if month > 12:
-            month = 1
+            emitted += 1
+            if count is not None and emitted >= count:
+                break
+        month += interval
+        while month > 12:
+            month -= 12
             year += 1
     return out or [event]
 
@@ -200,8 +222,6 @@ def _expand_yearly(event: dict, tz_name: str) -> list[dict]:
 
 
 def _expand_event(event: dict, default_tz: str) -> list[dict]:
-    if str(event.get("status") or "") == "CANCELLED":
-        return []
     start = event.get("start_at")
     end = event.get("end_at")
     rule = event.get("rrule")
@@ -260,8 +280,6 @@ def _assignment_like(event: dict) -> bool:
         return True
     start = event.get("start_at")
     end = event.get("end_at")
-    if event.get("all_day") and start and end and timedelta(hours=20) <= (end - start) <= timedelta(hours=28):
-        return True
     return False
 
 
@@ -283,7 +301,12 @@ def _canvas_assignment_match(db: Session, *, user: User, uid: str) -> Task | Non
     )
     for task in canvas_tasks:
         ref = str(task.source_ref or "")
-        if ref and (ref == uid or uid.endswith(ref) or f"assignment-{ref}" in uid or f"assignment_{ref}" in uid):
+        if not ref:
+            continue
+        if ref == uid:
+            return task
+        match = re.search(r"assignment[-_]?(\d+)", uid, re.I)
+        if match and match.group(1) == ref:
             return task
     return None
 
@@ -304,8 +327,37 @@ def import_ics_for_user(db: Session, *, user: User, ics_text: str, source: str =
         if event.get("recurrence_id") and event.get("uid")
     }
     for raw in parsed:
+        if str(raw.get("status") or "") == "CANCELLED":
+            cancel_uid = str(raw.get("uid") or "")[:200]
+            if raw.get("recurrence_id"):
+                cancel_uid = f"{raw['uid']}:{raw['recurrence_id'].isoformat()}"[:200]
+            removed = False
+            for task in list(
+                db.execute(select(Task).where(Task.user_id == user.id, Task.source_type == source, Task.source_ref == cancel_uid)).scalars()
+            ):
+                db.delete(task)
+                removed = True
+            for block in list(
+                db.execute(
+                    select(CalendarBlock).where(
+                        CalendarBlock.user_id == user.id,
+                        CalendarBlock.external_calendar_id == source,
+                        CalendarBlock.external_event_id == cancel_uid,
+                    )
+                ).scalars()
+            ):
+                db.delete(block)
+                removed = True
+            if removed:
+                updated += 1
+            else:
+                skipped += 1
+            continue
         for event in _expand_event(raw, tz_name):
-            uid = str(event.get("occurrence_id") or event["uid"])[:200]
+            if event.get("recurrence_id"):
+                uid = f"{event['uid']}:{event['recurrence_id'].isoformat()}"[:200]
+            else:
+                uid = str(event.get("occurrence_id") or event["uid"])[:200]
             if uid in seen:
                 skipped += 1
                 continue
@@ -329,10 +381,12 @@ def import_ics_for_user(db: Session, *, user: User, ics_text: str, source: str =
             as_task = _assignment_like(event) or not (start and end and end > start)
             due = _date_only_due(event, tz_name) if event.get("all_day") or not end else (event.get("due_at") or start)
             if existing_task or canvas_task:
-                task = existing_task or canvas_task
+                task = canvas_task or existing_task
                 task.title = event["title"][:300]
                 task.due_at = due
                 db.add(task)
+                if canvas_task and existing_task and existing_task.id != canvas_task.id:
+                    db.delete(existing_task)
                 updated += 1
                 continue
             if existing_block:

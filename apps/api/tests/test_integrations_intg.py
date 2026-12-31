@@ -162,6 +162,107 @@ def test_yearly_ics_recurrence_keeps_later_years(client):
     assert years == ["2026", "2027", "2028"]
 
 
+def test_all_day_holiday_stays_a_calendar_block(client):
+    feed = (
+        "BEGIN:VCALENDAR\n"
+        "BEGIN:VEVENT\n"
+        "UID:holiday-1\n"
+        "SUMMARY:Campus holiday\n"
+        "DTSTART;VALUE=DATE:20260410\n"
+        "DTEND;VALUE=DATE:20260411\n"
+        "END:VEVENT\n"
+        "END:VCALENDAR\n"
+    )
+    res = client.post("/integrations/calendar/ics", json={"ics_text": feed, "source": "canvas_ical"})
+    assert res.status_code == 200
+    assert any(b["title"] == "Campus holiday" for b in client.get("/calendar/blocks").json())
+    assert not any(t["title"] == "Campus holiday" for t in client.get("/tasks").json())
+
+
+def test_cancelled_reimport_removes_prior_event(client):
+    feed = (
+        "BEGIN:VCALENDAR\n"
+        "BEGIN:VEVENT\n"
+        "UID:lecture-9\n"
+        "SUMMARY:Lecture\n"
+        "DTSTART:20260408T150000Z\n"
+        "DTEND:20260408T160000Z\n"
+        "END:VEVENT\n"
+        "END:VCALENDAR\n"
+    )
+    assert client.post("/integrations/calendar/ics", json={"ics_text": feed, "source": "canvas_ical"}).status_code == 200
+    cancelled = feed.replace("END:VEVENT", "STATUS:CANCELLED\nEND:VEVENT")
+    assert client.post("/integrations/calendar/ics", json={"ics_text": cancelled, "source": "canvas_ical"}).status_code == 200
+    assert not any(b["title"] == "Lecture" for b in client.get("/calendar/blocks").json())
+
+
+def test_canvas_assignment_match_requires_exact_id(client, db_session):
+    from app.models.task import Task
+    from app.models.user import User as UserModel
+
+    client.get("/tasks")
+    user = db_session.query(UserModel).first()
+    db_session.add(Task(user_id=user.id, title="Short id", source_type="canvas", source_ref="12", task_type="assignment"))
+    db_session.commit()
+    feed = (
+        "BEGIN:VCALENDAR\n"
+        "BEGIN:VEVENT\n"
+        "UID:event-assignment-112\n"
+        "SUMMARY:Other homework\n"
+        "DUE:20260410T170000Z\n"
+        "END:VEVENT\n"
+        "END:VCALENDAR\n"
+    )
+    assert client.post("/integrations/calendar/ics", json={"ics_text": feed, "source": "canvas_ical"}).status_code == 200
+    titles = {t["title"] for t in client.get("/tasks").json()}
+    assert "Short id" in titles
+    assert "Other homework" in titles
+
+
+def test_monthly_count_and_comma_exdate(client):
+    feed = (
+        "BEGIN:VCALENDAR\n"
+        "BEGIN:VEVENT\n"
+        "UID:monthly-1\n"
+        "SUMMARY:Lab monthly\n"
+        "DTSTART:20260408T150000Z\n"
+        "DTEND:20260408T160000Z\n"
+        "RRULE:FREQ=MONTHLY;COUNT=2\n"
+        "EXDATE:20260508T150000Z,20260608T150000Z\n"
+        "END:VEVENT\n"
+        "END:VCALENDAR\n"
+    )
+    assert client.post("/integrations/calendar/ics", json={"ics_text": feed, "source": "canvas_ical"}).status_code == 200
+    blocks = [b for b in client.get("/calendar/blocks").json() if b["title"] == "Lab monthly"]
+    assert len(blocks) == 1
+    assert blocks[0]["start_at"].startswith("2026-04-08")
+
+
+def test_recurrence_exceptions_keep_separate_ids(client):
+    feed = (
+        "BEGIN:VCALENDAR\n"
+        "BEGIN:VEVENT\n"
+        "UID:series-1\n"
+        "SUMMARY:Moved lab A\n"
+        "DTSTART:20260409T150000Z\n"
+        "DTEND:20260409T160000Z\n"
+        "RECURRENCE-ID:20260408T150000Z\n"
+        "END:VEVENT\n"
+        "BEGIN:VEVENT\n"
+        "UID:series-1\n"
+        "SUMMARY:Moved lab B\n"
+        "DTSTART:20260416T150000Z\n"
+        "DTEND:20260416T160000Z\n"
+        "RECURRENCE-ID:20260415T150000Z\n"
+        "END:VEVENT\n"
+        "END:VCALENDAR\n"
+    )
+    assert client.post("/integrations/calendar/ics", json={"ics_text": feed, "source": "canvas_ical"}).status_code == 200
+    titles = {b["title"] for b in client.get("/calendar/blocks").json()}
+    assert "Moved lab A" in titles
+    assert "Moved lab B" in titles
+
+
 def test_grade_forecast_requires_actual_scores(client):
     missing = client.post("/courses/grade-forecast", json={"scores": []}).json()
     assert missing["available"] is False
