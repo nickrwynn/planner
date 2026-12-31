@@ -20,6 +20,7 @@ from app.api.routes.calendar import router as calendar_router
 from app.api.routes.learning import router as learning_router
 from app.api.routes.integrations_canvas import router as integrations_canvas_router
 from app.api.routes.integrations_google import router as integrations_google_router
+from app.api.routes.integrations_calendar import router as integrations_calendar_router
 from app.api.routes.study_flows import router as study_flows_router
 from app.api.routes.learning_paths import router as learning_paths_router
 from app.api.routes.study_registry import router as study_registry_router
@@ -164,6 +165,7 @@ def create_app() -> FastAPI:
     app.include_router(learning_router)
     app.include_router(integrations_canvas_router)
     app.include_router(integrations_google_router)
+    app.include_router(integrations_calendar_router)
     app.include_router(study_flows_router)
 
     if settings.telemetry_enabled:
