@@ -17,9 +17,10 @@ def workload_feasibility(problem: SchedulingProblem) -> dict:
     sleep = sleep_blocked_slots(problem, slots)
     allowed = availability_allowed_slots(problem, slots)
     busy = busy_slot_indexes(problem, slots)
-    frozen_sessions = []
+    frozen_sessions = [s for s in problem.existing_sessions if s.locked or s.completed]
     if problem.scope == "find_a_spot":
         frozen_sessions = [s for s in problem.existing_sessions if not s.completed]
+    if frozen_sessions:
         busy |= busy_slot_indexes(problem, slots, extra=frozen_sessions)
 
     schedulable = 0
