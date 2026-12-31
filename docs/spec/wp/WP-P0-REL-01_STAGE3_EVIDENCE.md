@@ -17,11 +17,11 @@ This pack does not declare any gate complete. Unexecuted live checks are not mar
 | WP | PR | Local API tests | Merge SHA | Status |
 | --- | --- | --- | --- | --- |
 | WP-P0-OPS-01 | https://github.com/nickrwynn/planner/pull/5 | 154 passed | not merged | waiting for CI-01 and green checks |
-| WP-P0-OPS-02 | https://github.com/nickrwynn/planner/pull/6 | 161 passed | not merged | stacked on OPS-01 |
-| WP-P0-STO-01 | https://github.com/nickrwynn/planner/pull/10 | 166 passed | not merged | stacked on OPS-02; S3 default remains local |
-| WP-P0-SEC-01 | https://github.com/nickrwynn/planner/pull/12 | 172 passed | not merged | cookie/QR unchanged; TAMU authorization unknown |
-| WP-P0-SEC-02 | https://github.com/nickrwynn/planner/pull/15 | 176 passed | not merged | stacked on SEC-01 |
-| WP-P0-REL-01 | this PR | evidence tests | not merged | gates remain OPEN |
+| WP-P0-OPS-02 | https://github.com/nickrwynn/planner/pull/6 | 162 passed | not merged | stacked on OPS-01 |
+| WP-P0-STO-01 | https://github.com/nickrwynn/planner/pull/10 | 171 passed | not merged | stacked on OPS-02; S3 default remains local |
+| WP-P0-SEC-01 | https://github.com/nickrwynn/planner/pull/12 | 180 passed | not merged | cookie/QR unchanged; TAMU authorization unknown |
+| WP-P0-SEC-02 | https://github.com/nickrwynn/planner/pull/15 | 188 passed | not merged | stacked on SEC-01 |
+| WP-P0-REL-01 | this PR | 189 passed | not merged | gates remain OPEN |
 
 ## Other P0 packages observed open
 
