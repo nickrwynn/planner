@@ -162,3 +162,87 @@ def test_calendar_ownership(client, db_session):
     ).json()
     assert client.patch(f"/calendar/blocks/{block['id']}", json={"locked": True}, headers=h2).status_code == 404
     UUID(pid)
+
+
+def test_state_undo_restores_previous_settings(client):
+    before = client.get("/calendar/state").json()
+    patched = client.patch("/calendar/state", json={"timezone": "America/Chicago", "min_sleep_minutes": 420})
+    assert patched.status_code == 200
+    undone = client.post("/calendar/undo")
+    assert undone.status_code == 200
+    after = client.get("/calendar/state").json()
+    assert after["timezone"] == before["timezone"]
+    assert after["min_sleep_minutes"] == before["min_sleep_minutes"]
+
+
+def test_second_undo_steps_further_back(client):
+    first = client.post(
+        "/calendar/blocks",
+        json={
+            "kind": "event",
+            "title": "First",
+            "start_at": "2026-04-06T13:00:00+00:00",
+            "end_at": "2026-04-06T14:00:00+00:00",
+        },
+    )
+    assert first.status_code == 200
+    second = client.post(
+        "/calendar/blocks",
+        json={
+            "kind": "event",
+            "title": "Second",
+            "start_at": "2026-04-06T15:00:00+00:00",
+            "end_at": "2026-04-06T16:00:00+00:00",
+        },
+    )
+    assert second.status_code == 200
+    assert client.post("/calendar/undo").status_code == 200
+    titles = {b["title"] for b in client.get("/calendar/blocks").json()}
+    assert "First" in titles
+    assert "Second" not in titles
+    assert client.post("/calendar/undo").status_code == 200
+    titles = {b["title"] for b in client.get("/calendar/blocks").json()}
+    assert "First" not in titles
+    assert "Second" not in titles
+
+
+def test_invalid_block_update_does_not_consume_undo(client):
+    created = client.post(
+        "/calendar/blocks",
+        json={
+            "kind": "event",
+            "title": "Keep",
+            "start_at": "2026-04-06T13:00:00+00:00",
+            "end_at": "2026-04-06T14:00:00+00:00",
+        },
+    ).json()
+    bad = client.patch(
+        f"/calendar/blocks/{created['id']}",
+        json={"end_at": "2026-04-06T12:00:00+00:00"},
+    )
+    assert bad.status_code == 400
+    assert client.post("/calendar/undo").status_code == 200
+    assert client.get("/calendar/blocks").json() == []
+
+
+def test_approve_allows_preserved_session_of_done_task(client):
+    task = client.post("/tasks", json={"title": "Done work", "estimated_minutes": 60}).json()
+    client.post(
+        "/calendar/blocks",
+        json={
+            "kind": "work_session",
+            "title": "Done work",
+            "task_id": task["id"],
+            "start_at": "2026-04-06T13:00:00+00:00",
+            "end_at": "2026-04-06T14:00:00+00:00",
+            "completed": True,
+        },
+    )
+    client.patch(f"/tasks/{task['id']}", json={"status": "done"})
+    client.post("/tasks", json={"title": "Next", "estimated_minutes": 60})
+    solved = client.post(
+        "/calendar/solve",
+        json={"horizon_start": "2026-04-06T12:00:00+00:00", "horizon_end": "2026-04-07T12:00:00+00:00"},
+    ).json()
+    approved = client.post(f"/calendar/proposals/{solved['id']}/approve", json={})
+    assert approved.status_code == 200

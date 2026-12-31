@@ -153,6 +153,42 @@ def test_splittable_task_can_use_multiple_sessions():
     assert validate_schedule(problem, result)["ok"]
 
 
+def test_frozen_predecessor_blocks_early_successor():
+    start, end = _horizon()
+    frozen = Interval(
+        start=start + timedelta(hours=3),
+        end=start + timedelta(hours=4),
+        title="Locked A",
+        task_id="a",
+        block_id="lock-a",
+        locked=True,
+        kind="work_session",
+    )
+    problem = _problem(
+        tasks=[
+            SchedulableTask(task_id="a", title="A", remaining_minutes=0, splittable=False),
+            SchedulableTask(task_id="b", title="B", remaining_minutes=60, splittable=False, depends_on=["a"]),
+        ],
+        existing_sessions=[frozen],
+    )
+    result = solve(problem)
+    assert result.status in {"OPTIMAL", "FEASIBLE"}
+    b_start = min(s.start for s in result.sessions if s.task_id == "b")
+    assert b_start >= frozen.end
+    assert validate_schedule(problem, result)["ok"]
+
+
+def test_completed_predecessor_does_not_block_successor():
+    problem = _problem(
+        tasks=[
+            SchedulableTask(task_id="b", title="B", remaining_minutes=60, splittable=False, depends_on=["a"]),
+        ]
+    )
+    result = solve(problem)
+    assert result.status in {"OPTIMAL", "FEASIBLE"}
+    assert any(s.task_id == "b" for s in result.sessions)
+
+
 def test_dependency_order():
     problem = _problem(
         tasks=[
