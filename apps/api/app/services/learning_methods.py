@@ -72,7 +72,10 @@ def score_summary_rubric(*, source_text: str, student_text: str) -> dict:
     student_len = len((student_text or "").strip())
     length_ratio = min(student_len / source_len, 1.0)
     verbatim_penalty = 0.0
-    if coverage >= 0.85 and length_ratio > 0.6 and correctness >= 0.65:
+    source_norm = re.sub(r"\s+", " ", re.sub(r"[^a-z0-9\s]+", " ", (source_text or "").lower())).strip()
+    student_norm = re.sub(r"\s+", " ", re.sub(r"[^a-z0-9\s]+", " ", (student_text or "").lower())).strip()
+    copied_source = bool(source_norm) and source_norm in student_norm
+    if coverage >= 0.85 and length_ratio > 0.6 and (correctness >= 0.65 or copied_source):
         verbatim_penalty = min(0.4, max(correctness, coverage) - 0.7)
         correctness = max(0.0, correctness - verbatim_penalty)
     relationship_markers = {"because", "therefore", "causes", "depends", "implies", "related"}

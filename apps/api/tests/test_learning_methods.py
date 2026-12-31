@@ -170,6 +170,16 @@ def test_padded_copy_still_gets_verbatim_penalty(client):
     ).json()
     assert padded["verbatim_penalty"] > 0
     assert "own words" in padded["feedback"].lower()
+    stuffed = client.post(
+        "/study-flows/score",
+        json={
+            "source_text": source,
+            "student_text": source + " " + " ".join(f"paddingtoken{i}" for i in range(20)),
+        },
+    ).json()
+    assert stuffed["coverage"] >= 0.85
+    assert stuffed["verbatim_penalty"] > 0
+    assert "own words" in stuffed["feedback"].lower()
 
 
 def test_no_fixed_learning_styles(client):
