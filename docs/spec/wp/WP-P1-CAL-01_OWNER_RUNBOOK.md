@@ -14,7 +14,7 @@ This package does **not** deploy, rotate secrets, or change production.
 ## Rollback
 
 1. Redeploy the previous API image with the **same** secrets.
-2. `alembic -c alembic.ini downgrade 0025` only if no production calendar proposals must be kept.
+2. `alembic -c alembic.ini downgrade 0026` only if no production calendar proposals must be kept.
 3. Existing `tasks` rows are unchanged by this migration.
 
 ## Not in this package
