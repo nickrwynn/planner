@@ -29,7 +29,7 @@ New e2e spec `apps/web/e2e/ux-nav.spec.ts` was added. Existing Dashboard heading
 
 ## Not executed here
 
-- GitHub Actions on the candidate SHA after the rebase onto `main` (`a4c17f4`)
+- GitHub Actions on the candidate SHA after restacking onto COM-01, which is rebased onto `main` (`3d6af0e`)
 - Full Playwright CI suite
 - iPad device / VoiceOver pass
 
@@ -43,4 +43,4 @@ Do not mark unexecuted checks passed.
 
 ## Release recommendation
 
-Ready for review after COM-01. Do not merge until CI-01 is on `main` and required checks pass. Do not deploy.
+Ready for review after COM-01. Do not merge until COM-01 is on `main` and required checks pass. Do not deploy.
