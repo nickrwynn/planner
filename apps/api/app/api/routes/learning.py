@@ -93,16 +93,25 @@ def get_state(concept_id: UUID, db: Session = Depends(get_db_from_request), user
     state = learning_service.get_state(db, user=user, concept_id=concept_id) or learning_service.rebuild_state(
         db, user=user, concept_id=concept_id
     )
+    from app.learning.retention import retention_estimate
+
+    live = retention_estimate(
+        last_review_at=state.last_review_at,
+        stability_hours=state.stability_hours,
+        knowledge_kind=node.knowledge_kind,
+    )
     return {
         "concept_id": str(concept_id),
         "mastery": state.mastery,
-        "retention": state.retention,
+        "retention": live["retention"],
         "uncertainty": state.uncertainty,
         "dimensions": state.dimensions_json,
         "explanation": state.explanation,
         "calibrated_probability": False,
         "independent_successes": state.independent_successes,
         "assisted_successes": state.assisted_successes,
+        "last_review_at": state.last_review_at.isoformat() if state.last_review_at else None,
+        "stability_hours": state.stability_hours,
     }
 
 

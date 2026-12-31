@@ -2,9 +2,11 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
 
+from app.learning.effectiveness import method_effectiveness
 from app.learning.mastery import estimate_mastery
 from app.learning.retention import retention_estimate
 from app.models.user import User
+from app.services import learning as learning_service
 
 
 def test_skipped_and_failed_are_not_competence():
@@ -20,6 +22,33 @@ def test_skipped_and_failed_are_not_competence():
     assert report["assisted_successes"] == 1
     assert report["calibrated_probability"] is False
     assert "not a calibrated probability" in report["explanation"]
+
+
+def test_incomplete_observation_is_not_completed():
+    report = method_effectiveness(
+        [
+            {"method_id": "recall", "outcome": "completed", "independent": True, "competence_before": 0.2, "competence_after": 0.5},
+            {"method_id": "recall", "outcome": "incomplete", "independent": False},
+        ]
+    )
+    assert report[0]["completion_rate"] == 0.5
+
+
+def test_rebuild_does_not_compound_stability(client, db_session):
+    concept = client.post("/learning/graph/nodes", json={"node_type": "concept", "title": "Series"}).json()
+    client.post(
+        "/learning/events",
+        json={"concept_id": concept["id"], "event_type": "concept_demonstrated", "outcome": "Passed"},
+    )
+    first = client.get(f"/learning/state/{concept['id']}").json()
+    from uuid import UUID
+    from app.models.user import User as UserModel
+
+    user = db_session.query(UserModel).first()
+    learning_service.rebuild_state(db_session, user=user, concept_id=UUID(concept["id"]))
+    second = client.get(f"/learning/state/{concept['id']}").json()
+    assert second["stability_hours"] == first["stability_hours"]
+    assert second["retention"] <= first["retention"]
 
 
 def test_retention_decays_and_physical_differs():
@@ -64,6 +93,10 @@ def test_graph_state_and_ownership(client, db_session):
     assert body["retention"] >= 0
     assert body["calibrated_probability"] is False
     assert body["independent_successes"] == 1
+    assert body["last_review_at"]
+    assert body["stability_hours"] > 24
+    rebuilt = client.get(f"/learning/state/{cid}").json()
+    assert rebuilt["stability_hours"] == body["stability_hours"]
 
     client.post(
         "/learning/methods/observations",
@@ -78,6 +111,19 @@ def test_graph_state_and_ownership(client, db_session):
     report = client.get("/learning/methods/effectiveness").json()
     assert report["methods"][0]["causal_claim"] is False
     assert report["methods"][0]["uncertainty"] > 0
+    client.post(
+        "/learning/methods/observations",
+        json={
+            "method_id": "worked_example",
+            "competence_before": 0.6,
+            "competence_after": 0.6,
+            "independent": False,
+            "outcome": "incomplete",
+        },
+    )
+    report = client.get("/learning/methods/effectiveness").json()
+    assert report["methods"][0]["n"] == 2
+    assert report["methods"][0]["completion_rate"] == 0.5
 
     other = User(email="learn2@test.dev", name="learn2")
     db_session.add(other)
