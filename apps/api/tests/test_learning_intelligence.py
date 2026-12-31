@@ -1,0 +1,91 @@
+from __future__ import annotations
+
+from datetime import datetime, timedelta, timezone
+
+from app.learning.mastery import estimate_mastery
+from app.learning.retention import retention_estimate
+from app.models.user import User
+
+
+def test_skipped_and_failed_are_not_competence():
+    report = estimate_mastery(
+        [
+            {"event_type": "assessment_passed", "outcome": "passed", "assistance_level": None},
+            {"event_type": "activity_skipped", "outcome": "skipped"},
+            {"event_type": "assessment_failed", "outcome": "failed"},
+            {"event_type": "assessment_passed", "outcome": "passed", "assistance_level": "hint"},
+        ]
+    )
+    assert report["independent_successes"] == 1
+    assert report["assisted_successes"] == 1
+    assert report["calibrated_probability"] is False
+    assert "not a calibrated probability" in report["explanation"]
+
+
+def test_retention_decays_and_physical_differs():
+    now = datetime(2026, 4, 10, tzinfo=timezone.utc)
+    last = now - timedelta(hours=24)
+    declarative = retention_estimate(last_review_at=last, stability_hours=24, now=now, knowledge_kind="declarative")
+    motor = retention_estimate(last_review_at=last, stability_hours=24, now=now, knowledge_kind="motor")
+    assert 0 < declarative["retention"] < 1
+    assert motor["retention"] > declarative["retention"]
+    assert declarative["fsrs_evaluated"] is False
+
+
+def test_graph_state_and_ownership(client, db_session):
+    concept = client.post(
+        "/learning/graph/nodes",
+        json={"node_type": "concept", "title": "Eigenvectors", "provenance": "ai", "confidence": 0.6},
+    )
+    assert concept.status_code == 200
+    cid = concept.json()["id"]
+    skill = client.post("/learning/graph/nodes", json={"node_type": "skill", "title": "Diagonalize"}).json()
+    edge = client.post(
+        "/learning/graph/edges",
+        json={"source_id": skill["id"], "target_id": cid, "rel_type": "requires", "provenance": "ai", "confidence": 0.5},
+    )
+    assert edge.status_code == 200
+    corrected = client.patch(f"/learning/graph/nodes/{cid}", json={"title": "Eigenvectors and eigenvalues"})
+    assert corrected.status_code == 200
+    assert corrected.json()["user_corrected"] is True
+
+    client.post(
+        "/learning/events",
+        json={"concept_id": cid, "event_type": "assessment_passed", "outcome": "passed"},
+    )
+    client.post(
+        "/learning/events",
+        json={"concept_id": cid, "event_type": "activity_skipped", "outcome": "skipped"},
+    )
+    state = client.get(f"/learning/state/{cid}")
+    assert state.status_code == 200
+    body = state.json()
+    assert body["mastery"] >= 0
+    assert body["retention"] >= 0
+    assert body["calibrated_probability"] is False
+    assert body["independent_successes"] == 1
+
+    client.post(
+        "/learning/methods/observations",
+        json={
+            "method_id": "worked_example",
+            "competence_before": 0.2,
+            "competence_after": 0.6,
+            "independent": True,
+            "outcome": "completed",
+        },
+    )
+    report = client.get("/learning/methods/effectiveness").json()
+    assert report["methods"][0]["causal_claim"] is False
+    assert report["methods"][0]["uncertainty"] > 0
+
+    other = User(email="learn2@test.dev", name="learn2")
+    db_session.add(other)
+    db_session.commit()
+    db_session.refresh(other)
+    assert client.get(f"/learning/state/{cid}", headers={"X-User-Id": str(other.id)}).status_code == 404
+    assert client.patch(
+        f"/learning/graph/nodes/{cid}",
+        json={"title": "Hijack"},
+        headers={"X-User-Id": str(other.id)},
+    ).status_code == 404
