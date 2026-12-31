@@ -199,6 +199,13 @@ test("tasks page shows loading before terminal state", async ({ page }) => {
       body: "[]"
     });
   });
+  await page.route("**/tasks?**", async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: "[]"
+    });
+  });
   await page.goto("/tasks");
   await expect(page.getByRole("heading", { name: "Tasks" })).toBeVisible();
   await expect(page.getByTestId("loading-state")).toBeVisible();

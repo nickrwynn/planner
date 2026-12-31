@@ -211,14 +211,14 @@ jobs:
           echo "dev_discovered=${DEV_COUNT}"
           test -n "$DEV_COUNT"
           test "$DEV_COUNT" -gt 0
-          test "$DEV_COUNT" -eq 79
+          test "$DEV_COUNT" -eq 82
           test "$BEARER_IN_DEV" -eq 0
 
       - name: Run web e2e
         run: |
           set -euo pipefail
           pnpm --filter @planner/web exec playwright test --project=dev --reporter=list | tee /tmp/dev-e2e.log
-          grep -E '79 passed' /tmp/dev-e2e.log
+          grep -E '82 passed' /tmp/dev-e2e.log
           if grep -E '[1-9][0-9]* skipped' /tmp/dev-e2e.log; then
             echo "skipped tests are not allowed"
             exit 1

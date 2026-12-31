@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ContentState, EmptyState, ErrorState, LoadingState } from "../../components/async-state";
 import { apiDelete, apiGet, apiPatch, apiPost, toErrorMessage } from "../../lib/api";
 import type { Course, Task } from "../../lib/types";
@@ -13,6 +13,19 @@ function initialScope(): string {
   return new URLSearchParams(window.location.search).get("scope") === "personal" ? PERSONAL_TASKS : ALL_TASKS;
 }
 
+async function fetchTaskPages(path: string): Promise<Task[]> {
+  const rows: Task[] = [];
+  const limit = 200;
+  let offset = 0;
+  while (true) {
+    const join = path.includes("?") ? "&" : "?";
+    const page = await apiGet<Task[]>(`${path}${join}limit=${limit}&offset=${offset}`);
+    rows.push(...page);
+    if (page.length < limit) return rows;
+    offset += limit;
+  }
+}
+
 export default function TasksPage() {
   const [courses, setCourses] = useState<Course[]>([]);
   const [tasks, setTasks] = useState<Task[]>([]);
@@ -21,25 +34,30 @@ export default function TasksPage() {
   const [taskType, setTaskType] = useState("assignment");
   const [error, setError] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(true);
+  const refreshSeq = useRef(0);
 
   async function refresh(selected = courseId) {
+    const requestId = ++refreshSeq.current;
     setError(null);
     setIsLoading(true);
     try {
       const cs = await apiGet<Course[]>("/courses");
-      setCourses(cs);
-      const rows = await apiGet<Task[]>("/tasks?limit=200&offset=0");
+      let rows: Task[];
       if (selected === PERSONAL_TASKS) {
-        setTasks(rows.filter((task) => !task.course_id));
+        rows = (await fetchTaskPages("/tasks")).filter((task) => !task.course_id);
       } else if (selected && selected !== ALL_TASKS) {
-        setTasks(rows.filter((task) => task.course_id === selected));
+        rows = await fetchTaskPages(`/courses/${selected}/tasks`);
       } else {
-        setTasks(rows);
+        rows = await fetchTaskPages("/tasks");
       }
+      if (requestId !== refreshSeq.current) return;
+      setCourses(cs);
+      setTasks(rows);
     } catch (e) {
+      if (requestId !== refreshSeq.current) return;
       setError(toErrorMessage(e));
     } finally {
-      setIsLoading(false);
+      if (requestId === refreshSeq.current) setIsLoading(false);
     }
   }
 
@@ -150,7 +168,7 @@ export default function TasksPage() {
             Create
           </button>
         </form>
-        {error ? <ErrorState message={error} onRetry={refresh} /> : null}
+        {error ? <ErrorState message={error} onRetry={() => void refresh()} /> : null}
       </div>
 
       <div className="card">
