@@ -30,6 +30,13 @@ export function consumeSessionInvalidated(): boolean {
   return invalidated;
 }
 
+export function markSessionInvalidated() {
+  sessionInvalidated = true;
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(new Event("aos-auth-changed"));
+  }
+}
+
 export type SessionCheckResult =
   | { status: "authenticated"; user: AuthUser }
   | { status: "missing" }
@@ -74,7 +81,7 @@ export function handleUnauthorizedResponse(
   if (request.token !== current) {
     // Another tab already removed this session. Keep the recovery notice,
     // but do not clear a newer token that replaced it.
-    if (request.token && !current) sessionInvalidated = true;
+    if (request.token && !current) markSessionInvalidated();
     return false;
   }
   if (!current) return false;

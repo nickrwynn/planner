@@ -32,7 +32,7 @@ Environment: Linux, Python 3.12.3, Node v24.24.0. No production credentials.
 | `pnpm --filter @planner/web typecheck` | pass |
 | `pnpm --filter @planner/web lint` | pass; existing hook warnings only |
 | `pnpm --filter @planner/web test:session` | 15 passed |
-| Local Playwright against Next.js + bearer API | login wall, register, sign out, sign in, wrong password, invalid stored token recovery, mobile recovery layout, Courses navigation without boot flash, non-auth storage event ignored |
+| Local Playwright against Next.js + bearer API | login wall, register, sign out, sign in, wrong password, invalid stored token recovery, mobile recovery layout, Courses navigation without boot flash, non-auth storage event ignored, second auth storage event keeps recovery notice |
 
 ## Test matrix
 

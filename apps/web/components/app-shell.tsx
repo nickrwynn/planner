@@ -45,10 +45,15 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     }
     const token = getStoredAccessToken();
     if (!token) {
+      const wasSignedIn = gateRef.current === "ready";
       validatedTokenRef.current = null;
       validatedUserIdRef.current = null;
       setWorkspaceKey("anon");
-      setRecoveryNotice(consumeSessionInvalidated() ? SESSION_RECOVERY_MESSAGE : null);
+      if (consumeSessionInvalidated()) {
+        setRecoveryNotice(SESSION_RECOVERY_MESSAGE);
+      } else if (wasSignedIn) {
+        setRecoveryNotice(null);
+      }
       setGate("login");
       return;
     }
@@ -61,6 +66,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     const result = await checkStoredSession();
     if (seq !== validateSeq.current) return;
     if (result.status === "authenticated") {
+      consumeSessionInvalidated();
       setWorkspaceKey((current) => (current === result.user.id ? current : result.user.id));
       validatedTokenRef.current = getStoredAccessToken();
       validatedUserIdRef.current = result.user.id;
@@ -77,7 +83,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     validatedUserIdRef.current = null;
     setWorkspaceKey("anon");
     if (result.status === "missing") {
-      setRecoveryNotice(consumeSessionInvalidated() ? SESSION_RECOVERY_MESSAGE : null);
+      if (consumeSessionInvalidated()) {
+        setRecoveryNotice(SESSION_RECOVERY_MESSAGE);
+      }
     } else {
       setRecoveryNotice(SESSION_RECOVERY_MESSAGE);
     }
