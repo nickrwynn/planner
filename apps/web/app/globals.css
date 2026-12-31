@@ -1174,10 +1174,56 @@ html.agentCollapsed .appShell {
   text-align: center;
 }
 
+.skipLink {
+  position: absolute;
+  left: 8px;
+  top: -40px;
+  z-index: 20;
+  background: var(--bg-elevated);
+  color: var(--fg);
+  padding: 8px 10px;
+  border: 1px solid var(--border-strong);
+}
+
+.skipLink:focus {
+  top: 8px;
+}
+
+html[data-font-scale="large"] {
+  zoom: 1.15;
+}
+
+html[data-font-scale="xlarge"] {
+  zoom: 1.3;
+}
+
+html[data-reduced-motion="1"] *,
+html[data-reduced-motion="1"] *::before,
+html[data-reduced-motion="1"] *::after {
+  animation: none !important;
+  transition: none !important;
+  scroll-behavior: auto !important;
+}
+
 .studyWorkspaceBody {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 320px;
   min-height: 640px;
+}
+
+.studyWorkspaceBody.isSideCollapsed {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.studyWorkspaceBody.isSideCollapsed .studySidePane {
+  display: none;
+}
+
+.studyFocusBar {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  align-items: center;
 }
 
 .studyDocPane {
@@ -1652,6 +1698,10 @@ html.agentCollapsed .appShell {
 /* StudyFlows notebook paper (replaces excerpts + ink pad) */
 .studyWorkspaceBody.isNotebookView {
   grid-template-columns: minmax(0, 1fr) 280px;
+}
+
+.studyWorkspaceBody.isNotebookView.isSideCollapsed {
+  grid-template-columns: minmax(0, 1fr);
 }
 
 .studyNotebookPane {

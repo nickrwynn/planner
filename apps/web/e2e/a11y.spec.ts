@@ -46,11 +46,11 @@ test("resource error surface keeps retry affordance", async ({ page }) => {
 });
 
 test("dashboard error state has no critical accessibility violations", async ({ page }) => {
-  await page.route(`${BROWSER_API}/health`, async (route) => {
+  await page.route(`${BROWSER_API}/courses`, async (route) => {
     await route.fulfill({
       status: 500,
       contentType: "application/json",
-      body: JSON.stringify({ detail: "forced health failure" }),
+      body: JSON.stringify({ detail: "forced today failure" }),
     });
   });
   await page.route(`${BROWSER_API}/tasks?limit=100&offset=0`, async (route) => {

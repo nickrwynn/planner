@@ -145,11 +145,16 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   return (
     <InputModeProvider key={workspaceKey}>
       <div className="appShell">
+        <a className="skipLink" href="#main-content">
+          Skip to content
+        </a>
         <aside className="sidebar">
           <div className="brandMark">StudyFlows</div>
           <AppNav />
         </aside>
-        <div className="mainPane">{children}</div>
+        <div className="mainPane" id="main-content">
+          {children}
+        </div>
         <AgentDock />
       </div>
     </InputModeProvider>

@@ -49,7 +49,7 @@ test("ipad smoke: critical routes remain usable", async ({ page }) => {
   });
 
   const criticalRoutes = [
-    { path: "/", heading: "Dashboard" },
+    { path: "/", heading: "Today" },
     { path: "/courses", heading: "Courses" },
     { path: "/tasks", heading: "Tasks" },
     { path: "/resources", heading: "Resources" },
@@ -66,7 +66,9 @@ test("ipad smoke: critical routes remain usable", async ({ page }) => {
 
   await expect(page.locator(".agentPane")).toBeHidden();
   await expect(page.locator(".sidebar")).toBeVisible();
-  await expect(page.getByRole("link", { name: "Dashboard" })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Today", exact: true })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Library", exact: true })).toBeVisible();
+  await page.goto("/library");
   await expect(page.getByRole("link", { name: "Resources" })).toBeVisible();
   await expect(page.getByRole("link", { name: "Search" })).toBeVisible();
 });

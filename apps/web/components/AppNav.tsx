@@ -7,13 +7,12 @@ import { apiGet } from "../lib/api";
 import { clearAuthSession, getStoredAuthUser, isBearerAuthMode, type AuthUser } from "../lib/auth";
 
 const TABS = [
-  { href: "/", label: "Dashboard" },
-  { href: "/paths", label: "Paths" },
-  { href: "/courses", label: "Courses" },
+  { href: "/", label: "Today" },
   { href: "/calendar", label: "Calendar" },
-  { href: "/resources", label: "Resources" },
-  { href: "/search", label: "Search" },
-  { href: "/settings", label: "Settings" },
+  { href: "/paths", label: "Learning Paths" },
+  { href: "/study", label: "Study" },
+  { href: "/library", label: "Library" },
+  { href: "/insights", label: "Insights" },
 ] as const;
 
 type InProgressFlow = {
@@ -94,6 +93,12 @@ export function AppNav() {
             {tab.label}
           </Link>
         ))}
+      </nav>
+
+      <nav aria-label="Secondary">
+        <Link className={`navLink${pathname.startsWith("/settings") ? " navLinkActive" : ""}`} href="/settings">
+          Settings
+        </Link>
       </nav>
 
       {user ? (

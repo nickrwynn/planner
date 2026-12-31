@@ -25,7 +25,7 @@ async function expectLoginWall(page: Page) {
   await expect(page.getByRole("heading", { name: "StudyFlows" })).toBeVisible();
   await expect(page.getByRole("button", { name: "Sign in" })).toBeVisible();
   await expect(page.getByRole("button", { name: "Create account" })).toBeVisible();
-  await expect(page.getByRole("heading", { name: "Dashboard" })).toHaveCount(0);
+  await expect(page.getByRole("heading", { name: "Today" })).toHaveCount(0);
 }
 
 async function registerThroughUi(page: Page, email: string, password: string, name: string) {
@@ -35,7 +35,7 @@ async function registerThroughUi(page: Page, email: string, password: string, na
   await page.locator('input[name="reg_email"]').fill(email);
   await page.locator('input[name="reg_password"]').fill(password);
   await page.getByRole("button", { name: "Create account" }).click();
-  await expect(page.getByRole("heading", { name: "Dashboard" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Today" })).toBeVisible();
 }
 
 async function loginThroughUi(page: Page, email: string, password: string) {
@@ -113,7 +113,7 @@ test.describe("production-equivalent bearer auth", () => {
       await freshPage.goto(`${WEB}/`);
       await expectLoginWall(freshPage);
       await loginThroughUi(freshPage, email, password);
-      await expect(freshPage.getByRole("heading", { name: "Dashboard" })).toBeVisible();
+      await expect(freshPage.getByRole("heading", { name: "Today" })).toBeVisible();
 
       const me = await sessionJson<SessionUser>(freshPage, "/auth/me");
       expect(me.status).toBe(200);
