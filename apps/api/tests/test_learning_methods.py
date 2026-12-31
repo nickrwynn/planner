@@ -110,6 +110,17 @@ def test_infinite_numeric_answers_match(client):
     assert bad.json()["ok"] is False
 
 
+def test_equivalent_fractions_match_decimals(client):
+    ok = client.post("/learning/math-check", json={"left": "1/2", "right": "0.5"})
+    assert ok.json()["ok"] is True
+    same = client.post("/learning/math-check", json={"left": "2/4", "right": "1/2"})
+    assert same.json()["ok"] is True
+    bad = client.post("/learning/math-check", json={"left": "1/0", "right": "1"})
+    assert bad.json()["ok"] is False
+    symbolic = client.post("/learning/math-check", json={"left": "x/2", "right": "0.5"})
+    assert symbolic.json()["ok"] is False
+
+
 def test_definitional_absolutes_are_not_automatic_misconceptions(client):
     res = client.post(
         "/study-flows/score",

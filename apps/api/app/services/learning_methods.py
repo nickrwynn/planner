@@ -168,10 +168,26 @@ def assistance_counts_as_independent(level: str | None) -> bool:
     return level in {"independent", "transfer"}
 
 
+def _parse_numeric_value(value: str) -> float:
+    text = (value or "").strip()
+    try:
+        return float(text)
+    except ValueError:
+        pass
+    if text.count("/") != 1:
+        raise ValueError("non_numeric")
+    numerator_text, denominator_text = text.split("/")
+    numerator = float(numerator_text.strip())
+    denominator = float(denominator_text.strip())
+    if denominator == 0 or not math.isfinite(numerator) or not math.isfinite(denominator):
+        raise ValueError("non_numeric")
+    return numerator / denominator
+
+
 def validate_numeric_equivalence(left: str, right: str, *, tolerance: float = 1e-9) -> dict:
     try:
-        lv = float(left)
-        rv = float(right)
+        lv = _parse_numeric_value(left)
+        rv = _parse_numeric_value(right)
     except ValueError:
         return {"ok": False, "reason": "non_numeric", "scope": "numeric equality only"}
     if math.isnan(lv) or math.isnan(rv):
