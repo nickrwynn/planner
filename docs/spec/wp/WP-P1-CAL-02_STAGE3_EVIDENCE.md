@@ -1,14 +1,15 @@
 # WP-P1-CAL-02 Stage 3 evidence
 
 **Package:** WP-P1-CAL-02  
-**Branch:** `cursor/wp-p1-cal-02-6299` (stacked on CAL-01 until CAL-01 merges)  
+**Branch:** `cursor/wp-p1-cal-02-6299`  
+**Baseline:** `b1097c6` (CAL-01 on `main`)  
 **Environment:** local Python 3.12.3 SQLite; web typecheck/lint. Unexecuted CI is not marked passed.
 
 ## Commands and results
 
 | Command | Result |
 | --- | --- |
-| `python3 -m pytest -q` from `apps/api` | **210 passed** |
+| `python3 -m pytest -q` from `apps/api` | **285 passed** (266 baseline + 19 CAL-02) |
 | `python3 -m pytest -q tests/test_calendar_intent.py tests/test_calendar_alternatives.py` | **19 passed** |
 | `pnpm --filter @planner/web typecheck` | pass |
 | `pnpm --filter @planner/web lint` | pass (pre-existing hook warnings only) |
@@ -32,4 +33,4 @@ Playwright `e2e/calendar-assistant.spec.ts` was added and not executed on this V
 ## Limitations
 
 - Deterministic parser covers the listed fixtures, not unrestricted English.
-- Merge waits on CI-01 and CAL-01.
+- CAL-01 is on `main`. The `api_tests` count pin is 285. No new Alembic revision; the single head remains `0028`.
