@@ -81,22 +81,14 @@ jobs:
           echo "$COLLECT"
           COUNT=$(printf '%s\n' "$COLLECT" | sed -n 's/^\([0-9][0-9]*\) tests\? collected.*/\1/p' | tail -n1)
           echo "api_collected=${COUNT}"
-<<<<<<< HEAD
-          test "$COUNT" -eq 417
-=======
-          test "$COUNT" -eq 401
->>>>>>> debcb36 (Count failed assessments in mastery even when the outcome is missing.)
+          test "$COUNT" -eq 418
         working-directory: apps/api
 
       - name: Run API tests
         run: |
           set -euo pipefail
           python -m pytest -q | tee /tmp/api-tests.log
-<<<<<<< HEAD
-          grep -E '417 passed' /tmp/api-tests.log
-=======
-          grep -E '401 passed' /tmp/api-tests.log
->>>>>>> debcb36 (Count failed assessments in mastery even when the outcome is missing.)
+          grep -E '418 passed' /tmp/api-tests.log
         working-directory: apps/api
 
       - name: Run release-critical API reliability suite
