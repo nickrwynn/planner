@@ -1,0 +1,2 @@
+*.sh text eol=lf
+infra/aws/user-data.sh text eol=lf

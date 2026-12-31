@@ -50,14 +50,14 @@ smoke:
 
 verify-release:
 	@echo "Starting production-profile stack..."
-	APP_RUNTIME_PROFILE=prod docker compose --env-file env.example up --build -d
+	APP_RUNTIME_PROFILE=prod docker compose --env-file env.example -f docker-compose.yml -f docker-compose.prod.yml up --build -d
 	@echo "Running migrations..."
-	APP_RUNTIME_PROFILE=prod docker compose --env-file env.example exec -T api alembic -c alembic.ini upgrade head
+	APP_RUNTIME_PROFILE=prod docker compose --env-file env.example -f docker-compose.yml -f docker-compose.prod.yml exec -T api alembic -c alembic.ini upgrade head
 	@echo "Checking API health..."
 	curl -fsS http://localhost:8000/health
 	@echo "Checking web root..."
 	curl -fsS http://localhost:3000 > /dev/null
 	@echo "Stopping production-profile stack..."
-	APP_RUNTIME_PROFILE=prod docker compose --env-file env.example down -v
+	APP_RUNTIME_PROFILE=prod docker compose --env-file env.example -f docker-compose.yml -f docker-compose.prod.yml down -v
 	@echo "Release-profile verification complete."
 
