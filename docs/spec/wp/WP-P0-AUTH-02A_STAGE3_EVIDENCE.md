@@ -4,7 +4,7 @@
 **Plan:** [`WP-P0-AUTH-02A_STAGE1_PLAN.md`](WP-P0-AUTH-02A_STAGE1_PLAN.md)  
 **Candidate branch:** `cursor/wp-p0-auth-02a-254e`  
 **Plan base:** `5e4862a` (`WP-P0-AUTH-01`)  
-**Rebased onto:** `a88df9e` (`WP-P0-STO-01`)  
+**Rebased onto:** `a289157` (`WP-P0-AI-01`)  
 **Evidence date:** 2026-12-31  
 **Do not treat unexecuted CI jobs as passed.**
 
@@ -23,7 +23,7 @@
 - `apps/api/app/db/base.py`
 - `apps/api/app/api/routes/integrations_canvas.py`
 - `apps/api/app/api/routes/integrations_google.py`
-- `apps/api/alembic/versions/0026_oauth_states.py`
+- `apps/api/alembic/versions/0027_oauth_states.py`
 - `apps/api/tests/test_auth_bearer.py`
 - `apps/api/tests/test_auth_session_recovery.py`
 - `apps/api/tests/test_google_drive.py`
@@ -38,8 +38,8 @@ Environment: Linux, Python 3.12.3, Node v24.24.0. No production credentials. Doc
 
 | Command | Result |
 | --- | --- |
-| `python3 -m pytest -q` from `apps/api` | 198 passed after rebase onto `a88df9e` |
-| `python3 -m pytest --collect-only -q` from `apps/api` | 198 tests collected after rebase |
+| `python3 -m pytest -q` from `apps/api` | 220 passed after rebase onto `a289157` |
+| `python3 -m pytest --collect-only -q` from `apps/api` | 220 tests collected after rebase |
 | `python3 scripts/check_migrations.py` from `apps/api` | Migration integrity OK (26 files) |
 | `pnpm --filter @planner/web typecheck` | pass |
 | `pnpm --filter @planner/web test:session` | 15 passed |
@@ -63,11 +63,11 @@ Existing tests were preserved. Hand-minted bearer fixtures now include `purpose=
 
 ## CI
 
-`main` collected 187 API tests after STO-01. This package adds 11 tests, so the collection and pass-count assertions are 198. Dev and bearer Playwright discovery counts stay 79 and 6. The OPS-02 dedicated-secret test now passes the persisted OAuth-state `db` argument and still asserts the state is not signed with `AUTH_JWT_SECRET`.
+`main` collected 209 API tests after AI-01. This package adds 11 tests, so the collection and pass-count assertions are 220. Dev and bearer Playwright discovery counts stay 79 and 6. The OPS-02 dedicated-secret test now passes the persisted OAuth-state `db` argument and still asserts the state is not signed with `AUTH_JWT_SECRET`.
 
 ## Migrations
 
-Alembic revision `0026` adds `oauth_states`. Local chain check passed. Compose upgrade/downgrade remains a CI job.
+Alembic revision `0027` adds `oauth_states` after AI-01 revision `0026`. Local chain check passed. Compose upgrade/downgrade remains a CI job.
 
 ## Acceptance checklist
 
