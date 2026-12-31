@@ -252,3 +252,87 @@ def import_legacy(
 def propose_template(payload: TemplateProposeRequest, user=Depends(get_current_user)):
     _ = user
     return registry.propose_template_from_nl(payload.message)
+
+
+class ConfusionRequest(BaseModel):
+    learning_path_id: UUID | None = None
+    note: str | None = None
+    representation: str | None = None
+
+
+class PrerequisiteRequest(BaseModel):
+    topic: str
+    known: list[str] = []
+    failed_item: str | None = None
+
+
+class MathCheckRequest(BaseModel):
+    left: str
+    right: str
+
+
+class TicRequest(BaseModel):
+    samples: list[dict]
+
+
+@router.post("/learning/confusion")
+def record_confusion(
+    payload: ConfusionRequest,
+    db: Session = Depends(get_db_from_request),
+    user=Depends(get_current_user),
+):
+    from app.services.learning_methods import next_representation
+
+    nxt = next_representation(payload.representation)
+    event = registry.record_event(
+        db,
+        user=user,
+        payload={
+            "event_type": "confusion",
+            "learning_path_id": payload.learning_path_id,
+            "evidence": {"note": payload.note, "next_representation": nxt},
+            "provenance": "user",
+        },
+    )
+    return {"id": str(event.id), "next_representation": nxt}
+
+
+@router.post("/learning/prerequisites")
+def check_prerequisites(payload: PrerequisiteRequest, user=Depends(get_current_user)):
+    _ = user
+    from app.services.learning_methods import diagnose_prerequisites
+
+    return diagnose_prerequisites(topic=payload.topic, known=payload.known, failed_item=payload.failed_item)
+
+
+@router.post("/learning/math-check")
+def math_check(payload: MathCheckRequest, user=Depends(get_current_user)):
+    _ = user
+    from app.services.learning_methods import validate_numeric_equivalence
+
+    return validate_numeric_equivalence(payload.left, payload.right)
+
+
+@router.post("/learning/tic")
+def time_to_competence(payload: TicRequest, user=Depends(get_current_user)):
+    _ = user
+    from app.services.learning_methods import TicSample, compute_tic_ms
+
+    samples = [
+        TicSample(active_ms=int(s.get("active_ms") or 0), independent_success=bool(s.get("independent_success")))
+        for s in payload.samples
+    ]
+    return {"tic_ms": compute_tic_ms(samples)}
+
+
+@router.get("/learning/knowledge-types")
+def knowledge_types(user=Depends(get_current_user)):
+    _ = user
+    from app.services.learning_methods import ASSISTANCE_LEVELS, KNOWLEDGE_TYPES, REPRESENTATIONS
+
+    return {
+        "knowledge_types": KNOWLEDGE_TYPES,
+        "assistance_levels": ASSISTANCE_LEVELS,
+        "representations": REPRESENTATIONS,
+        "learning_styles": None,
+    }
