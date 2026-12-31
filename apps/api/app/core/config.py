@@ -47,6 +47,20 @@ class Settings(BaseSettings):
     ai_free_tier_monthly_request_cap: int = 200
     ai_free_tier_daily_token_cap: int = 40000
 
+    # Billing / entitlements. Default is test mode; no live payment keys.
+    billing_mode: str = "test"
+    billing_trial_days: int = 14
+    billing_test_hmac_secret: str = "studyflows-billing-test-hmac-not-for-production"
+    # TODO: owner has not set exact free-tier AI cap numbers. Placeholders only.
+    billing_free_ai_requests_per_day: int = 8
+    billing_calendar_ai_requests_per_day: int = 40
+    billing_complete_ai_requests_per_day: int = 200
+    apple_iap_bundle_id: str = "com.studyflows.app"
+    apple_iap_calendar_monthly_id: str = "com.studyflows.app.calendar.monthly"
+    apple_iap_calendar_yearly_id: str = "com.studyflows.app.calendar.yearly"
+    apple_iap_complete_monthly_id: str = "com.studyflows.app.complete.monthly"
+    apple_iap_complete_yearly_id: str = "com.studyflows.app.complete.yearly"
+
     # Canvas OAuth (developer key). Required for Connect with OAuth.
     canvas_oauth_client_id: str = ""
     canvas_oauth_client_secret: str = ""
@@ -83,6 +97,12 @@ class Settings(BaseSettings):
         env = str(self.app_env or "").strip().lower()
         profile = str(self.app_runtime_profile or "").strip().lower()
         return env in {"prod", "production"} or profile == "prod"
+
+    def billing_mode_normalized(self) -> str:
+        mode = str(self.billing_mode or "test").strip().lower()
+        if mode in {"test", "sandbox", "production"}:
+            return mode
+        return "test"
 
 
 @lru_cache

@@ -13,6 +13,7 @@ const TABS = [
   { href: "/calendar", label: "Calendar" },
   { href: "/resources", label: "Resources" },
   { href: "/search", label: "Search" },
+  { href: "/settings", label: "Settings" },
 ] as const;
 
 type InProgressFlow = {

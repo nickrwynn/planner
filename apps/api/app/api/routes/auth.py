@@ -11,6 +11,7 @@ from app.api.deps import get_current_user, get_db_from_request
 from app.core.config import get_settings
 from app.models.user import User
 from app.services.auth_passwords import hash_password, mint_access_token, verify_password
+from app.services.billing import start_trial_if_needed
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 
@@ -65,6 +66,7 @@ def register(payload: AuthCredentials, db: Session = Depends(get_db_from_request
         db.add(existing)
         db.commit()
         db.refresh(existing)
+        start_trial_if_needed(db, existing, settings)
         token = mint_access_token(user_id=str(existing.id), settings=settings)
         return AuthTokenOut(access_token=token, user=_user_out(existing))
 
@@ -76,6 +78,7 @@ def register(payload: AuthCredentials, db: Session = Depends(get_db_from_request
     db.add(user)
     db.commit()
     db.refresh(user)
+    start_trial_if_needed(db, user, settings)
     token = mint_access_token(user_id=str(user.id), settings=settings)
     return AuthTokenOut(access_token=token, user=_user_out(user))
 

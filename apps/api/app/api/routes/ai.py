@@ -60,6 +60,8 @@ from app.ai.study_lab import (
     generate_summary,
 )
 from app.models.study_artifact import StudyArtifact
+from app.models.user import User
+from app.services.billing import record_ai_usage_ledger, require_ai_budget
 
 router = APIRouter(prefix="/ai", tags=["ai"])
 
@@ -222,6 +224,10 @@ def _record_ai_usage(
     )
     db.add(log)
     db.commit()
+    if status == "ok":
+        user = db.get(User, user_id)
+        if user is not None:
+            record_ai_usage_ledger(db, user=user, endpoint=endpoint, metadata_json=metadata_json)
 
 
 def _record_usage_or_discard_artifact(db: Session, art, **kwargs) -> None:
@@ -313,6 +319,7 @@ def delete_conversation(
 
 @router.post("/ask", response_model=AskResponse)
 def ask(payload: AskRequest, db: Session = Depends(get_db_from_request), user=Depends(get_current_user)):
+    require_ai_budget(db, user, "/ai/ask")
     start = time.perf_counter()
     # Conversation handling
     convo: AIConversation | None = None
@@ -567,6 +574,7 @@ _COMPLETE_SYSTEM = (
 @router.post("/complete", response_model=CompleteResponse)
 def complete(payload: CompleteRequest, db: Session = Depends(get_db_from_request), user=Depends(get_current_user)):
     """Cloud backup for text completion; on-device handles the common case."""
+    require_ai_budget(db, user, "/ai/complete")
     if not is_llm_configured():
         return CompleteResponse(completion="", provider=None)
 
@@ -621,6 +629,7 @@ def complete(payload: CompleteRequest, db: Session = Depends(get_db_from_request
 
 @router.post("/handwriting", response_model=HandwritingResponse)
 def handwriting(payload: HandwritingRequest, db: Session = Depends(get_db_from_request), user=Depends(get_current_user)):
+    require_ai_budget(db, user, "/ai/handwriting")
     if not is_llm_configured():
         raise HTTPException(
             status_code=503,
@@ -753,6 +762,7 @@ def regenerate_artifact(
     db: Session = Depends(get_db_from_request),
     user=Depends(get_current_user),
 ):
+    require_ai_budget(db, user, "/ai/artifacts/regenerate")
     art = db.get(StudyArtifact, artifact_id)
     if not art or art.user_id != user.id:
         raise HTTPException(status_code=404, detail="Artifact not found")
@@ -885,6 +895,7 @@ def export_artifact(
 
 @router.post("/summaries", response_model=SummaryResponse)
 def summaries(payload: GenerateBaseRequest, db: Session = Depends(get_db_from_request), user=Depends(get_current_user)):
+    require_ai_budget(db, user, "/ai/summaries")
     reservation = (
         _reserve_or_raise(db, user, endpoint="/ai/summaries", capability="study_artifact")
         if is_llm_configured()
@@ -934,6 +945,7 @@ def summaries(payload: GenerateBaseRequest, db: Session = Depends(get_db_from_re
 
 @router.post("/flashcards", response_model=FlashcardsResponse)
 def flashcards(payload: GenerateBaseRequest, db: Session = Depends(get_db_from_request), user=Depends(get_current_user)):
+    require_ai_budget(db, user, "/ai/flashcards")
     reservation = (
         _reserve_or_raise(db, user, endpoint="/ai/flashcards", capability="study_artifact")
         if is_llm_configured()
@@ -984,6 +996,7 @@ def flashcards(payload: GenerateBaseRequest, db: Session = Depends(get_db_from_r
 
 @router.post("/quizzes", response_model=QuizResponse)
 def quizzes(payload: GenerateBaseRequest, db: Session = Depends(get_db_from_request), user=Depends(get_current_user)):
+    require_ai_budget(db, user, "/ai/quizzes")
     reservation = (
         _reserve_or_raise(db, user, endpoint="/ai/quizzes", capability="study_artifact")
         if is_llm_configured()
@@ -1034,6 +1047,7 @@ def quizzes(payload: GenerateBaseRequest, db: Session = Depends(get_db_from_requ
 
 @router.post("/sample-problems", response_model=SampleProblemsResponse)
 def sample_problems(payload: GenerateBaseRequest, db: Session = Depends(get_db_from_request), user=Depends(get_current_user)):
+    require_ai_budget(db, user, "/ai/sample-problems")
     reservation = (
         _reserve_or_raise(db, user, endpoint="/ai/sample-problems", capability="study_artifact")
         if is_llm_configured()
