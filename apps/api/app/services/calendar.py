@@ -1255,6 +1255,14 @@ def build_problem_from_learning(
     preserved_minutes: dict[str, int] = {}
     learning_keys: dict[str, str] = {}
     now = datetime.now(timezone.utc)
+    window_start = ensure_utc(req.horizon_start)
+    window_end = ensure_utc(req.horizon_end)
+    if req.scope == "today":
+        window_end = min(window_end, window_start + timedelta(days=1))
+    elif req.scope == "week":
+        window_end = min(window_end, window_start + timedelta(days=7))
+    elif req.scope == "local":
+        window_end = min(window_end, window_start + timedelta(hours=12))
     review_ids = {
         str(item["concept_id"])
         for item in demand.get("items") or []
@@ -1272,7 +1280,17 @@ def build_problem_from_learning(
         # A finished review does not cover the next time retention falls.
         if block.external_event_id in review_ids and ensure_utc(block.end_at) <= now:
             continue
-        minutes = int((ensure_utc(block.end_at) - ensure_utc(block.start_at)).total_seconds() // 60)
+        start = ensure_utc(block.start_at)
+        stays_frozen = (
+            block.locked
+            or req.scope == "find_a_spot"
+            or start < window_start
+            or start >= window_end
+        )
+        # Unlocked in-window sittings are regenerated, so they do not consume remaining demand.
+        if not stays_frozen:
+            continue
+        minutes = int((ensure_utc(block.end_at) - start).total_seconds() // 60)
         preserved_minutes[block.external_event_id] = preserved_minutes.get(block.external_event_id, 0) + minutes
     mapped_sessions = []
     for session in problem.existing_sessions:
@@ -1280,14 +1298,9 @@ def build_problem_from_learning(
         if not key:
             mapped_sessions.append(session)
             continue
-        # Drop future unlocked sittings whose learning demand is gone: a covering task,
-        # a finished run, or released review time. Keep past sittings as history.
-        if (
-            key not in live_learning_ids
-            and not session.locked
-            and not session.completed
-            and ensure_utc(session.end) > now
-        ):
+        # Drop unlocked sittings whose learning demand is gone: a covering task,
+        # a finished run, or released review time. Completed sittings stay as history.
+        if key not in live_learning_ids and not session.locked and not session.completed:
             continue
         mapped_sessions.append(replace(session, task_id=session.task_id or key))
     problem.existing_sessions = mapped_sessions

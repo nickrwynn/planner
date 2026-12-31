@@ -173,6 +173,55 @@ def test_release_proposal_drops_future_review_session(client, db_session):
         assert not any(session["title"] == "Review session" for session in alt["sessions"])
 
 
+def test_overlapping_commitment_moves_unlocked_review(client):
+    concept = client.post("/learning/graph/nodes", json={"node_type": "concept", "title": "Integrals"}).json()
+    client.post(
+        "/learning/events",
+        json={"concept_id": concept["id"], "event_type": "assessment_failed", "outcome": "failed"},
+    )
+    start = datetime.now(timezone.utc)
+    end = start + timedelta(days=2)
+    first = client.post(
+        "/calendar/from-learning/mastery",
+        json={"horizon_start": start.isoformat(), "horizon_end": end.isoformat(), "scope": "week"},
+    )
+    assert first.status_code == 200
+    approved = client.post(f"/calendar/proposals/{first.json()['alternatives'][0]['id']}/approve")
+    assert approved.status_code == 200
+    review = next(block for block in client.get("/calendar/blocks").json() if block["title"] == "Review session")
+    blocked = client.post(
+        "/calendar/blocks",
+        json={
+            "kind": "fixed_commitment",
+            "title": "Advisor meeting",
+            "start_at": review["start_at"],
+            "end_at": review["end_at"],
+            "locked": True,
+        },
+    )
+    assert blocked.status_code == 200
+    again = client.post(
+        "/calendar/from-learning/mastery",
+        json={"horizon_start": start.isoformat(), "horizon_end": end.isoformat(), "scope": "week"},
+    )
+    assert again.status_code == 200
+    body = again.json()
+    assert body["count"] >= 1
+    def _aware(value: str) -> datetime:
+        parsed = datetime.fromisoformat(value)
+        return parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
+
+    meeting_start = _aware(review["start_at"])
+    meeting_end = _aware(review["end_at"])
+    for alt in body["alternatives"]:
+        reviews = [session for session in alt["sessions"] if session["title"] == "Review session"]
+        assert reviews
+        for session in reviews:
+            session_start = _aware(session["start"])
+            session_end = _aware(session["end"])
+            assert session_end <= meeting_start or session_start >= meeting_end
+
+
 def test_mastery_route_returns_conflict_for_stale_version(client):
     start = datetime(2026, 4, 6, 12, 0, tzinfo=timezone.utc)
     res = client.post(

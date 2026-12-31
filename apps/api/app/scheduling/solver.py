@@ -89,8 +89,9 @@ def _frozen_sessions(problem: SchedulingProblem) -> list[Interval]:
             frozen.append(session)
             continue
         start = ensure_utc(session.start)
-        # Sessions outside the regeneration window stay put.
-        if start < window_start or start >= window_end:
+        end = ensure_utc(session.end)
+        # Sessions that do not overlap the regeneration window stay put.
+        if end <= window_start or start >= window_end:
             frozen.append(session)
             continue
         if problem.scope == "find_a_spot" or (insert_ids and session.task_id not in insert_ids and problem.scope == "find_a_spot"):
