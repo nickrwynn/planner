@@ -2,13 +2,15 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
+
 
 def _repo_root() -> Path:
     here = Path(__file__).resolve()
     for parent in here.parents:
         if (parent / "docker-compose.yml").is_file() and (parent / "scripts").is_dir():
             return parent
-    raise AssertionError("repository root not found")
+    pytest.skip("repository files are not mounted in the API container")
 
 
 ROOT = _repo_root()
@@ -23,7 +25,8 @@ def test_user_data_bootstrap_script_exists():
     assert path.is_file()
     text = path.read_text(encoding="utf-8")
     assert "docker-compose-plugin" in text
-    assert "/opt/studyflows/.bootstrap-docker-ready" in text
+    assert "/var/lib/studyflows/bootstrap-docker-ready" in text
+    assert "/opt/studyflows/.bootstrap-docker-ready" not in text
     lightsail = _read("scripts/aws-lightsail-up.ps1")
     assert "infra\\aws\\user-data.sh" in lightsail or "infra/aws/user-data.sh" in lightsail
 
@@ -33,6 +36,7 @@ def test_prod_overlay_hides_database_and_redis_ports():
     assert "postgres:" in overlay
     assert "redis:" in overlay
     assert "ports: !reset []" in overlay
+    assert "volumes: !reset []" in overlay
     hba = _read("infra/postgres/pg_hba.prod.conf")
     for line in hba.splitlines():
         stripped = line.strip()
@@ -55,6 +59,8 @@ def test_deploy_scripts_verify_ssh_host_keys():
     assert "StrictHostKeyChecking=" in lightsail
     assert "accept-new" in lightsail
     assert "UserKnownHostsFile=" in lightsail
+    assert "return @{ Code = $LASTEXITCODE;" in lightsail
+    assert "Copy-UnixFile" in lightsail
 
 
 def test_health_check_failure_fails_deploy():
@@ -105,10 +111,15 @@ def test_redeploy_reuses_existing_secrets():
 
 def test_rollback_keeps_existing_env_and_health_gate():
     rollback = _read("scripts/lightsail-rollback.sh")
+    deploy = _read("scripts/lightsail-remote-deploy.sh")
     assert "/opt/studyflows/.env" in rollback
     assert ".previous-sha" in rollback
     assert "docker-compose.prod.yml" in rollback
     assert "Does not rotate credentials" in rollback
+    assert "restore_deploy_assets" in rollback
+    assert "LAST_GOOD_FILE" in deploy
+    assert deploy.index("DEPLOY_OK") > deploy.index("LAST_GOOD_FILE")
+    assert "--renew-anon-volumes" in deploy
 
 
 def test_last_deploy_json_is_gitignored():

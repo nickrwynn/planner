@@ -9,6 +9,8 @@ set -euo pipefail
 APP_DIR=/opt/studyflows
 ENV_FILE="$APP_DIR/.env"
 PREV_SHA_FILE="$APP_DIR/.previous-sha"
+LAST_GOOD_FILE="$APP_DIR/.last-good-sha"
+ASSET_DIR=/opt/studyflows-deploy
 COMPOSE=(sudo docker compose --env-file "$ENV_FILE" -f docker-compose.yml -f docker-compose.prod.yml)
 
 require_var() {
@@ -31,6 +33,13 @@ health_ok() {
   printf '%s' "$body" | grep -Eq '"status"[[:space:]]*:[[:space:]]*"ok"'
 }
 
+save_deploy_assets() {
+  sudo mkdir -p "$ASSET_DIR"
+  sudo cp "$APP_DIR/docker-compose.prod.yml" "$ASSET_DIR/docker-compose.prod.yml"
+  sudo cp "$APP_DIR/infra/postgres/pg_hba.prod.conf" "$ASSET_DIR/pg_hba.prod.conf"
+  sudo cp "$APP_DIR/scripts/lightsail-rollback.sh" "$ASSET_DIR/lightsail-rollback.sh"
+}
+
 require_var REPO_URL
 require_var REPO_REF
 require_var PUBLIC_ORIGIN
@@ -47,29 +56,40 @@ fi
 sudo mkdir -p "$APP_DIR"
 sudo chown ubuntu:ubuntu "$APP_DIR"
 
+START_SHA=""
+if [ -d "$APP_DIR/.git" ]; then
+  START_SHA="$(git -C "$APP_DIR" rev-parse HEAD)"
+fi
+
 if [ ! -d "$APP_DIR/.git" ]; then
-  git clone --depth 1 --branch "$REPO_REF" "$REPO_URL" "$APP_DIR"
+  # Older bootstraps wrote a marker into the clone target. Remove it so clone can proceed.
+  sudo rm -f "$APP_DIR/.bootstrap-docker-ready"
+  if [ -n "$(find "$APP_DIR" -mindepth 1 -maxdepth 1 2>/dev/null)" ]; then
+    tmpclone="$(mktemp -d)"
+    git clone --branch "$REPO_REF" "$REPO_URL" "$tmpclone/repo"
+    shopt -s dotglob
+    mv "$tmpclone/repo"/* "$APP_DIR"/
+    rm -rf "$tmpclone"
+  else
+    git clone --branch "$REPO_REF" "$REPO_URL" "$APP_DIR"
+  fi
 else
   cd "$APP_DIR"
-  git rev-parse HEAD > "$PREV_SHA_FILE" || true
   git fetch origin "$REPO_REF"
   git checkout "$REPO_REF"
   git reset --hard "origin/$REPO_REF"
 fi
 
 cd "$APP_DIR"
+save_deploy_assets
 
 PG_PASSWORD=""
 JWT_SECRET=""
 CURSOR_KEY="${INIT_CURSOR_API_KEY:-}"
-INTEGRATIONS_SECRET=""
-JWT_TTL=""
 
 if [ -f "$ENV_FILE" ]; then
   PG_PASSWORD="$(read_env_value POSTGRES_PASSWORD "$ENV_FILE")"
   JWT_SECRET="$(read_env_value AUTH_JWT_SECRET "$ENV_FILE")"
-  INTEGRATIONS_SECRET="$(read_env_value INTEGRATIONS_SECRET "$ENV_FILE")"
-  JWT_TTL="$(read_env_value AUTH_JWT_TTL_HOURS "$ENV_FILE")"
   if [ -z "$CURSOR_KEY" ]; then
     CURSOR_KEY="$(read_env_value CURSOR_API_KEY "$ENV_FILE")"
   fi
@@ -107,8 +127,6 @@ STORAGE_BACKEND=local
 AUTH_MODE=bearer
 AUTH_JWT_SECRET=${JWT_SECRET}
 AUTH_JWT_ALGORITHM=HS256
-AUTH_JWT_TTL_HOURS=${JWT_TTL}
-INTEGRATIONS_SECRET=${INTEGRATIONS_SECRET}
 API_AUTH_MODE=bearer
 NEXT_PUBLIC_API_AUTH_MODE=bearer
 NEXT_PUBLIC_API_BASE_URL=/backend
@@ -127,7 +145,8 @@ CURSOR_API_KEY=${CURSOR_KEY}
 EOF
 chmod 600 "$ENV_FILE"
 
-"${COMPOSE[@]}" up --build -d postgres redis api worker web
+# Recreate anonymous volumes so a rebuilt image's baked /backend rewrite is served.
+"${COMPOSE[@]}" up --build -d --force-recreate --renew-anon-volumes postgres redis api worker web
 "${COMPOSE[@]}" exec -T api alembic -c alembic.ini upgrade head
 
 PUBLIC_HOST="${PUBLIC_ORIGIN#https://}"
@@ -150,5 +169,13 @@ if [ "$ready" -ne 1 ]; then
   echo "Health check failed; deploy aborted" >&2
   exit 1
 fi
+
+NEW_SHA="$(git rev-parse HEAD)"
+if [ -f "$LAST_GOOD_FILE" ]; then
+  cp "$LAST_GOOD_FILE" "$PREV_SHA_FILE"
+elif [ -n "$START_SHA" ] && [ "$START_SHA" != "$NEW_SHA" ]; then
+  printf '%s\n' "$START_SHA" > "$PREV_SHA_FILE"
+fi
+printf '%s\n' "$NEW_SHA" > "$LAST_GOOD_FILE"
 
 echo "DEPLOY_OK ${PUBLIC_ORIGIN}"

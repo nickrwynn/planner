@@ -113,21 +113,29 @@ function Get-SshHostKeyMode {
 
 function Invoke-Remote([string]$RemoteCmd) {
   $mode = Get-SshHostKeyMode
-  & ssh -i $keyPath -o "StrictHostKeyChecking=$mode" -o "UserKnownHostsFile=$knownHostsPath" -o ConnectTimeout=20 "ubuntu@$ip" $RemoteCmd
-  return $LASTEXITCODE
+  $output = & ssh -i $keyPath -o "StrictHostKeyChecking=$mode" -o "UserKnownHostsFile=$knownHostsPath" -o ConnectTimeout=20 "ubuntu@$ip" $RemoteCmd
+  return @{ Code = $LASTEXITCODE; Output = (($output | Out-String).Trim()) }
 }
 
 function Copy-Remote([string]$LocalPath, [string]$RemotePath) {
   $mode = Get-SshHostKeyMode
-  & scp -i $keyPath -o "StrictHostKeyChecking=$mode" -o "UserKnownHostsFile=$knownHostsPath" $LocalPath "ubuntu@${ip}:$RemotePath"
+  & scp -i $keyPath -o "StrictHostKeyChecking=$mode" -o "UserKnownHostsFile=$knownHostsPath" $LocalPath "ubuntu@${ip}:$RemotePath" | Out-Null
   return $LASTEXITCODE
+}
+
+function Copy-UnixFile([string]$LocalPath, [string]$RemotePath) {
+  $text = [IO.File]::ReadAllText($LocalPath) -replace "`r`n", "`n" -replace "`r", "`n"
+  $tmp = Join-Path $env:TEMP ("sf-" + [IO.Path]::GetFileName($LocalPath))
+  $utf8 = New-Object System.Text.UTF8Encoding $false
+  [IO.File]::WriteAllText($tmp, $text, $utf8)
+  return Copy-Remote $tmp $RemotePath
 }
 
 Write-Host "Waiting for SSH..."
 $sshOk = $false
 for ($i = 1; $i -le 40; $i++) {
-  $code = Invoke-Remote "echo SSH_OK"
-  if ($code -eq 0) { $sshOk = $true; break }
+  $result = Invoke-Remote "echo SSH_OK"
+  if ($result.Code -eq 0) { $sshOk = $true; break }
   Start-Sleep -Seconds 8
 }
 if (-not $sshOk) { throw "SSH failed" }
@@ -135,17 +143,17 @@ if (-not $sshOk) { throw "SSH failed" }
 Write-Host "Waiting for Docker bootstrap (cloud-init)..."
 $dockerOk = $false
 for ($i = 1; $i -le 40; $i++) {
-  $out = Invoke-Remote "if test -f /opt/studyflows/.bootstrap-docker-ready; then echo OK; else echo WAIT; fi"
-  Write-Host "  docker bootstrap: $out"
-  if ("$out" -match "OK") { $dockerOk = $true; break }
+  $probe = Invoke-Remote "if test -f /var/lib/studyflows/bootstrap-docker-ready; then echo OK; else echo WAIT; fi"
+  Write-Host "  docker bootstrap: $($probe.Output)"
+  if ("$($probe.Output)" -match "OK") { $dockerOk = $true; break }
   Start-Sleep -Seconds 15
 }
 if (-not $dockerOk) {
   Write-Host "Docker marker missing - installing Docker via SSH fallback..."
-  $code = Copy-Remote $userDataPath "/tmp/user-data.sh"
+  $code = Copy-UnixFile $userDataPath "/tmp/user-data.sh"
   if ($code -ne 0) { throw "Failed to copy user-data.sh" }
-  $code = Invoke-Remote "sudo bash /tmp/user-data.sh"
-  if ($code -ne 0) { throw "Docker bootstrap fallback failed" }
+  $boot = Invoke-Remote "sudo bash /tmp/user-data.sh"
+  if ($boot.Code -ne 0) { throw "Docker bootstrap fallback failed" }
 }
 
 # Carry the key over from the local .env when it was not passed explicitly.
@@ -179,13 +187,14 @@ $deployLocal = Join-Path $Root "scripts\lightsail-remote-deploy.sh"
 if (-not (Test-Path $deployLocal)) { throw "Missing scripts/lightsail-remote-deploy.sh" }
 
 Write-Host "Uploading deploy files..."
-if ((Copy-Remote $deployLocal "/tmp/studyflows-remote-deploy.sh") -ne 0) { throw "Failed to copy deploy script" }
+if ((Copy-UnixFile $deployLocal "/tmp/studyflows-remote-deploy.sh") -ne 0) { throw "Failed to copy deploy script" }
 if ((Copy-Remote $remoteEnvLocal "/tmp/studyflows-remote-init.env") -ne 0) { throw "Failed to copy init env" }
 Remove-Item $remoteEnvLocal -Force
 
 Write-Host "Running remote deploy (docker build may take 10-20 min)..."
-$code = Invoke-Remote "chmod 700 /tmp/studyflows-remote-deploy.sh /tmp/studyflows-remote-init.env && set -a && . /tmp/studyflows-remote-init.env && set +a && bash /tmp/studyflows-remote-deploy.sh; status=`$?; rm -f /tmp/studyflows-remote-init.env; exit `$status"
-if ($code -ne 0) { throw "Remote deploy failed" }
+$deploy = Invoke-Remote "chmod 700 /tmp/studyflows-remote-deploy.sh /tmp/studyflows-remote-init.env && set -a && . /tmp/studyflows-remote-init.env && set +a && bash /tmp/studyflows-remote-deploy.sh; status=`$?; rm -f /tmp/studyflows-remote-init.env; exit `$status"
+if ($deploy.Output) { Write-Host $deploy.Output }
+if ($deploy.Code -ne 0) { throw "Remote deploy failed" }
 
 $outPath = Join-Path $Root "infra\aws\last-deploy.json"
 @{

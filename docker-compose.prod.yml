@@ -12,3 +12,7 @@ services:
 
   redis:
     ports: !reset []
+
+  web:
+    # Production serves the baked image. Do not reuse a stale anonymous .next volume.
+    volumes: !reset []
