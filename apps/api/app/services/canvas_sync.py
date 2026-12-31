@@ -456,6 +456,18 @@ def _collapse_duplicate_canvas_courses(db: Session, *, user: User) -> int:
                     run.flow_id = existing.id
                     db.add(run)
                 db.flush()
+                active_runs = (
+                    db.execute(
+                        select(StudyFlowRun)
+                        .where(StudyFlowRun.flow_id == existing.id, StudyFlowRun.status == "in_progress")
+                        .order_by(StudyFlowRun.started_at.desc())
+                    )
+                    .scalars()
+                    .all()
+                )
+                for stale in active_runs[1:]:
+                    stale.status = "superseded"
+                    db.add(stale)
                 db.delete(flow)
             # Sessions disable autoflush, so persist the move before archive queries the duplicate.
             db.flush()

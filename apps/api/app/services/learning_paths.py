@@ -118,8 +118,19 @@ def ensure_path_for_course(db: Session, *, course: Course) -> LearningPath:
         term=course.term,
         color=course.color,
     )
-    db.add(path)
-    db.flush()
+    try:
+        with db.begin_nested():
+            db.add(path)
+            db.flush()
+    except IntegrityError:
+        existing = (
+            db.execute(select(LearningPath).where(LearningPath.legacy_course_id == course.id))
+            .scalars()
+            .first()
+        )
+        if existing is None:
+            raise
+        return ensure_path_for_course(db, course=course)
     _associate_course_children(db, course=course, path=path)
     return path
 

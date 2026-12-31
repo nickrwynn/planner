@@ -318,6 +318,108 @@ def test_canvas_collapse_merges_duplicate_study_flows(db_session):
     assert run.flow_id == keep_flow.id
 
 
+def test_canvas_collapse_keeps_one_active_study_run(db_session):
+    from datetime import UTC, datetime, timedelta
+
+    from app.models.study_flow import StudyFlow, StudyFlowRun
+    from app.services.canvas_sync import _collapse_duplicate_canvas_courses
+
+    user = _mk_user(db_session, "collapse-active-run@test.dev")
+    older = datetime.now(UTC) - timedelta(days=1)
+    keep = Course(
+        user_id=user.id,
+        name="Keep Canvas",
+        source_type="canvas",
+        source_ref="canvas-active",
+        created_at=older,
+    )
+    dup = Course(user_id=user.id, name="Dup Canvas", source_type="canvas", source_ref="canvas-active")
+    db_session.add_all([keep, dup])
+    db_session.commit()
+    db_session.refresh(keep)
+    db_session.refresh(dup)
+    keep_flow = StudyFlow(user_id=user.id, course_id=keep.id, name="Keep flow", template_key="default_retrieval")
+    dup_flow = StudyFlow(user_id=user.id, course_id=dup.id, name="Dup flow", template_key="default_retrieval")
+    db_session.add_all([keep_flow, dup_flow])
+    db_session.commit()
+    db_session.refresh(keep_flow)
+    db_session.refresh(dup_flow)
+    keep_run = StudyFlowRun(
+        user_id=user.id,
+        flow_id=keep_flow.id,
+        current_step_key="read",
+        status="in_progress",
+        started_at=datetime.now(UTC),
+    )
+    dup_run = StudyFlowRun(
+        user_id=user.id,
+        flow_id=dup_flow.id,
+        current_step_key="read",
+        status="in_progress",
+        started_at=datetime.now(UTC) - timedelta(minutes=5),
+    )
+    db_session.add_all([keep_run, dup_run])
+    db_session.commit()
+
+    _collapse_duplicate_canvas_courses(db_session, user=user)
+    db_session.commit()
+    db_session.refresh(keep_run)
+    db_session.refresh(dup_run)
+    active = (
+        db_session.query(StudyFlowRun)
+        .filter(StudyFlowRun.flow_id == keep_flow.id, StudyFlowRun.status == "in_progress")
+        .all()
+    )
+    assert len(active) == 1
+    assert active[0].id == keep_run.id
+    assert dup_run.flow_id == keep_flow.id
+    assert dup_run.status == "superseded"
+
+
+def test_ensure_path_recovers_when_another_insert_wins(db_session, monkeypatch):
+    user = _mk_user(db_session, "path-race@test.dev")
+    course = Course(user_id=user.id, name="Race course", source_type="canvas", source_ref="race-1")
+    db_session.add(course)
+    db_session.commit()
+    db_session.refresh(course)
+    winner = LearningPath(
+        user_id=user.id,
+        title=course.name,
+        kind="academic_course",
+        status="active",
+        source="canvas",
+        legacy_course_id=course.id,
+    )
+    db_session.add(winner)
+    db_session.commit()
+    db_session.refresh(winner)
+
+    real_execute = db_session.execute
+    misses = {"left": 1}
+
+    def execute_missing_once(statement, *args, **kwargs):
+        result = real_execute(statement, *args, **kwargs)
+        sql = str(statement)
+        if misses["left"] and "legacy_course_id" in sql and "learning_paths" in sql:
+            misses["left"] -= 1
+
+            class _Empty:
+                def scalars(self):
+                    return self
+
+                def first(self):
+                    return None
+
+            return _Empty()
+        return result
+
+    monkeypatch.setattr(db_session, "execute", execute_missing_once)
+    path = ensure_path_for_course(db_session, course=course)
+    db_session.commit()
+    assert path.id == winner.id
+    assert db_session.query(LearningPath).filter(LearningPath.legacy_course_id == course.id).count() == 1
+
+
 def test_ensure_path_links_resources_left_unattached(db_session):
     user = _mk_user(db_session, "unlinked-canvas@test.dev")
     course = Course(user_id=user.id, name="Partial sync", source_type="canvas", source_ref="partial-1")
