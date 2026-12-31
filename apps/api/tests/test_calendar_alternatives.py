@@ -82,6 +82,82 @@ def test_alternatives_api_creates_drafts_not_commits(client):
     assert rejected.status_code == 200
     blocks = client.get("/calendar/blocks").json()
     assert not any(b["kind"] == "work_session" for b in blocks)
+    titles = {task["title"] for task in client.get("/tasks").json()}
+    assert "Study programming" not in titles
+
+
+def test_alternatives_intent_stays_draft_until_approve(client):
+    horizon_start = datetime(2026, 4, 6, 12, 0, tzinfo=UTC)
+    horizon_end = datetime(2026, 4, 8, 12, 0, tzinfo=UTC)
+    before_state = client.get("/calendar/state").json()
+    res = client.post(
+        "/calendar/alternatives",
+        json={
+            "horizon_start": horizon_start.isoformat(),
+            "horizon_end": horizon_end.isoformat(),
+            "text": "I want to study programming six hours per week. Keep Saturday afternoon free.",
+            "scope": "week",
+        },
+    )
+    assert res.status_code == 200
+    body = res.json()
+    assert body["count"] >= 1
+    assert "Study programming" not in {task["title"] for task in client.get("/tasks").json()}
+    assert client.get("/calendar/blocks").json() == []
+    assert client.get("/calendar/state").json()["calendar_version"] == before_state["calendar_version"]
+    proposal_id = body["alternatives"][0]["id"]
+    payload = client.get(f"/calendar/proposals/{proposal_id}").json()["payload"]
+    assert payload["horizon_start"]
+    assert payload["horizon_end"]
+    approved = client.post(f"/calendar/proposals/{proposal_id}/approve")
+    assert approved.status_code == 200
+    assert "Study programming" in {task["title"] for task in client.get("/tasks").json()}
+    blocks = client.get("/calendar/blocks").json()
+    assert any(b["kind"] == "work_session" for b in blocks)
+    assert any(b["title"] == "Saturday afternoon free" for b in blocks)
+
+
+def test_alternatives_reject_stale_expected_version(client):
+    client.post("/calendar/blocks", json={
+        "kind": "event",
+        "title": "Busy",
+        "start_at": "2026-04-06T13:00:00+00:00",
+        "end_at": "2026-04-06T14:00:00+00:00",
+    })
+    res = client.post(
+        "/calendar/alternatives",
+        json={
+            "horizon_start": "2026-04-06T12:00:00+00:00",
+            "horizon_end": "2026-04-08T12:00:00+00:00",
+            "scope": "week",
+            "expected_version": 1,
+        },
+    )
+    assert res.status_code == 409
+    assert res.json()["detail"] == "STALE_PROPOSAL"
+
+
+def test_thursday_deadline_caps_intent_sessions(client):
+    from app.scheduling.intent import parse_intent
+
+    parsed = parse_intent("I need to finish everything by Thursday.")
+    deadline = datetime.fromisoformat(parsed.constraints[0]["due_at"])
+    start = deadline - timedelta(days=3)
+    res = client.post(
+        "/calendar/alternatives",
+        json={
+            "horizon_start": start.isoformat(),
+            "horizon_end": (deadline + timedelta(days=2)).isoformat(),
+            "text": "Finish everything by Thursday. I want to study programming six hours per week.",
+            "scope": "week",
+        },
+    )
+    assert res.status_code == 200
+    body = res.json()
+    assert body["count"] >= 1
+    for alt in body["alternatives"]:
+        for session in alt["sessions"]:
+            assert datetime.fromisoformat(session["end"]) <= deadline
 
 
 def test_reschedule_scope_required(client):
