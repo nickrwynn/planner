@@ -9,6 +9,7 @@ public class StoreKitPlugin: CAPPlugin, CAPBridgedPlugin {
     public let pluginMethods: [CAPPluginMethod] = [
         CAPPluginMethod(name: "purchase", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "restore", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "finish", returnType: CAPPluginReturnPromise),
     ]
 
     @objc func purchase(_ call: CAPPluginCall) {
@@ -31,7 +32,6 @@ public class StoreKitPlugin: CAPPlugin, CAPBridgedPlugin {
                 case .success(let verification):
                     let transaction = try Self.checkVerified(verification)
                     let jws = verification.jwsRepresentation
-                    await transaction.finish()
                     call.resolve([
                         "signedTransaction": jws,
                         "productId": transaction.productID,
@@ -62,6 +62,23 @@ public class StoreKitPlugin: CAPPlugin, CAPBridgedPlugin {
                 }
             }
             call.resolve(["signedTransactions": tokens])
+        }
+    }
+
+    @objc func finish(_ call: CAPPluginCall) {
+        let productId = call.getString("productId")?.trimmingCharacters(in: .whitespacesAndNewlines)
+        Task {
+            for await result in Transaction.unfinished {
+                do {
+                    let transaction = try Self.checkVerified(result)
+                    if productId == nil || productId?.isEmpty == true || transaction.productID == productId {
+                        await transaction.finish()
+                    }
+                } catch {
+                    continue
+                }
+            }
+            call.resolve()
         }
     }
 

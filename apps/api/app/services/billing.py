@@ -9,6 +9,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.config import Settings, get_settings
+from app.models.billing_transaction import BillingTransaction
 from app.models.course import Course
 from app.models.entitlement import Entitlement
 from app.models.note_document import NoteDocument
@@ -23,6 +24,8 @@ from app.services.storekit import (
     transaction_product_id,
     verify_signed_transaction,
 )
+
+PLAN_RANK = {"free": 0, "calendar": 1, "complete": 2}
 
 PLAN_FEATURES: dict[str, dict[str, bool]] = {
     "free": {
@@ -288,12 +291,51 @@ def entitlement_payload(db: Session, user: User, settings: Settings | None = Non
 
 def require_ai_budget(db: Session, user: User, endpoint: str) -> None:
     settings = get_settings()
-    payload = entitlement_payload(db, user, settings)
-    if payload["ai_requests_remaining_today"] <= 0:
+    refresh_entitlement(db, user, settings)
+    locked = db.execute(
+        select(Entitlement).where(Entitlement.user_id == user.id).with_for_update()
+    ).scalars().first()
+    plan = locked.plan if locked is not None else "free"
+    cap = ai_cap_for_plan(plan, settings)
+    used = usage_today(db, user.id)
+    if used >= cap:
         raise HTTPException(
             status_code=status.HTTP_402_PAYMENT_REQUIRED,
             detail="AI usage limit reached for the current plan",
         )
+    db.add(
+        UsageLedger(
+            user_id=user.id,
+            kind="ai_request",
+            units=1,
+            endpoint=endpoint,
+            plan=plan,
+            metadata_json={"reserved": True},
+        )
+    )
+    db.commit()
+
+
+def refund_ai_reservation(db: Session, user: User, endpoint: str) -> None:
+    start = utcnow().replace(hour=0, minute=0, second=0, microsecond=0)
+    row = (
+        db.execute(
+            select(UsageLedger)
+            .where(
+                UsageLedger.user_id == user.id,
+                UsageLedger.kind == "ai_request",
+                UsageLedger.endpoint == endpoint,
+                UsageLedger.created_at >= start,
+            )
+            .order_by(UsageLedger.created_at.desc())
+        )
+        .scalars()
+        .first()
+    )
+    if row is None:
+        return
+    db.delete(row)
+    db.commit()
 
 
 def record_ai_usage_ledger(
@@ -303,19 +345,8 @@ def record_ai_usage_ledger(
     endpoint: str,
     metadata_json: dict | None = None,
 ) -> None:
-    settings = get_settings()
-    row = refresh_entitlement(db, user, settings)
-    db.add(
-        UsageLedger(
-            user_id=user.id,
-            kind="ai_request",
-            units=1,
-            endpoint=endpoint,
-            plan=row.plan,
-            metadata_json=metadata_json,
-        )
-    )
-    db.commit()
+    # Budget is reserved in require_ai_budget so concurrent calls cannot overrun the cap.
+    _ = (db, user, endpoint, metadata_json)
 
 
 def _period_end_for_interval(interval: str, now: datetime) -> datetime:
@@ -359,21 +390,22 @@ def apply_signed_transaction(db: Session, user: User, token: str, settings: Sett
     product_id = transaction_product_id(payload)
     if not product_id:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Transaction missing product")
+    if payload.get("revocationDate") or payload.get("revocation_date") or payload.get("refunded"):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Transaction has been refunded or revoked")
     original_id = transaction_original_id(payload) or None
     if original_id:
-        taken = db.execute(
-            select(Subscription).where(
-                Subscription.original_transaction_id == original_id,
-                Subscription.user_id != user.id,
-            )
+        claimed = db.execute(
+            select(BillingTransaction).where(BillingTransaction.original_transaction_id == original_id)
         ).scalars().first()
-        if taken is not None:
+        if claimed is not None and claimed.user_id != user.id:
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
                 detail="Transaction already belongs to another account",
             )
+        if claimed is not None and claimed.status in {"refunded", "revoked"}:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Transaction has been refunded or revoked")
     source = "test" if token.startswith("sftest.") else "storekit"
-    return apply_product_grant(
+    granted = apply_product_grant(
         db,
         user,
         product_id=product_id,
@@ -382,6 +414,112 @@ def apply_signed_transaction(db: Session, user: User, token: str, settings: Sett
         expires_at=transaction_expires_at(payload),
         settings=settings,
     )
+    if original_id:
+        _claim_transaction(db, user, original_id, product_id, granted["plan"])
+    return granted
+
+
+def _claim_transaction(db: Session, user: User, original_id: str, product_id: str, plan: str) -> None:
+    existing = db.execute(
+        select(BillingTransaction).where(BillingTransaction.original_transaction_id == original_id)
+    ).scalars().first()
+    if existing is not None:
+        if existing.user_id != user.id:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Transaction already belongs to another account",
+            )
+        existing.product_id = product_id
+        existing.plan = plan
+        existing.status = "active"
+        db.add(existing)
+        db.commit()
+        return
+    db.add(
+        BillingTransaction(
+            user_id=user.id,
+            original_transaction_id=original_id,
+            product_id=product_id,
+            plan=plan,
+            status="active",
+        )
+    )
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        taken = db.execute(
+            select(BillingTransaction).where(BillingTransaction.original_transaction_id == original_id)
+        ).scalars().first()
+        if taken is not None and taken.user_id != user.id:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Transaction already belongs to another account",
+            )
+
+
+def restore_signed_transactions(db: Session, user: User, tokens: list[str], settings: Settings | None = None) -> dict:
+    settings = settings or get_settings()
+    best: tuple[int, datetime | None, str] | None = None
+    for token in tokens:
+        payload = verify_signed_transaction(token, settings)
+        if payload.get("revocationDate") or payload.get("revocation_date") or payload.get("refunded"):
+            continue
+        product_id = transaction_product_id(payload)
+        if not product_id:
+            continue
+        product = product_by_id(product_id, settings)
+        rank = PLAN_RANK.get(product["plan"], 0)
+        expires = transaction_expires_at(payload)
+        candidate = (rank, expires, token)
+        if best is None or candidate[0] > best[0] or (
+            candidate[0] == best[0] and (candidate[1] or utcnow()) >= (best[1] or utcnow())
+        ):
+            best = candidate
+        original_id = transaction_original_id(payload) or None
+        if original_id:
+            _claim_transaction(db, user, original_id, product_id, product["plan"])
+    if best is None:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="No active transactions to restore")
+    return apply_signed_transaction(db, user, best[2], settings)
+
+
+def apply_storekit_notification(db: Session, payload: dict) -> dict:
+    notification = str(payload.get("notificationType") or payload.get("notification_type") or "").upper()
+    original_id = transaction_original_id(payload) or str(payload.get("originalTransactionId") or "")
+    if not original_id:
+        return {"ok": True, "notification": notification, "updated": False}
+    claimed = db.execute(
+        select(BillingTransaction).where(BillingTransaction.original_transaction_id == original_id)
+    ).scalars().first()
+    if claimed is None:
+        return {"ok": True, "notification": notification, "updated": False}
+    user = db.get(User, claimed.user_id)
+    sub = _subscription_for(db, claimed.user_id)
+    if user is None or sub is None:
+        return {"ok": True, "notification": notification, "updated": False}
+    if notification in {"REFUND", "REVOKE", "EXPIRED", "GRACE_PERIOD_EXPIRED"}:
+        claimed.status = "refunded" if notification in {"REFUND", "REVOKE"} else "expired"
+        sub.status = "expired"
+        sub.plan = "free"
+        sub.source = "free"
+        db.add(claimed)
+        db.add(sub)
+        db.commit()
+        refresh_entitlement(db, user)
+        return {"ok": True, "notification": notification, "updated": True}
+    if notification in {"DID_RENEW", "SUBSCRIBED", "DID_CHANGE_RENEWAL_STATUS"}:
+        product_id = transaction_product_id(payload) or claimed.product_id
+        apply_product_grant(
+            db,
+            user,
+            product_id=product_id,
+            source="storekit",
+            original_transaction_id=original_id,
+            expires_at=transaction_expires_at(payload),
+        )
+        return {"ok": True, "notification": notification, "updated": True}
+    return {"ok": True, "notification": notification, "updated": False}
 
 
 def export_user_data(db: Session, user: User) -> dict:

@@ -33,5 +33,6 @@ from app.models.calendar import (  # noqa: E402,F401
 from app.models.subscription import Subscription  # noqa: E402,F401
 from app.models.entitlement import Entitlement  # noqa: E402,F401
 from app.models.usage_ledger import UsageLedger  # noqa: E402,F401
+from app.models.billing_transaction import BillingTransaction  # noqa: E402,F401
 
 

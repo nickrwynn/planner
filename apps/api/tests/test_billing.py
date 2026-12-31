@@ -222,6 +222,101 @@ def test_concurrent_entitlement_reads_start_one_trial(client, db_session):
     assert len(rows) == 1
 
 
+def test_prior_transaction_cannot_be_reclaimed_after_plan_change(client, db_session):
+    settings = get_settings()
+    first = sign_test_transaction(
+        {
+            "product_id": settings.apple_iap_calendar_monthly_id,
+            "original_transaction_id": "orig-old-calendar",
+        },
+        settings.billing_test_hmac_secret,
+    )
+    second = sign_test_transaction(
+        {
+            "product_id": settings.apple_iap_complete_monthly_id,
+            "original_transaction_id": "orig-new-complete",
+        },
+        settings.billing_test_hmac_secret,
+    )
+    assert client.post("/billing/storekit/transactions", json={"signed_transaction": first}).status_code == 200
+    assert client.post("/billing/storekit/transactions", json={"signed_transaction": second}).status_code == 200
+
+    other = User(email="reclaim@example.com", name="Reclaim")
+    db_session.add(other)
+    db_session.commit()
+    db_session.refresh(other)
+    stolen = client.post(
+        "/billing/storekit/transactions",
+        json={"signed_transaction": first},
+        headers={"X-User-Id": str(other.id)},
+    )
+    assert stolen.status_code == 409
+
+
+def test_refunded_transaction_is_rejected(client):
+    settings = get_settings()
+    token = sign_test_transaction(
+        {
+            "product_id": settings.apple_iap_complete_monthly_id,
+            "original_transaction_id": "orig-refunded",
+            "refunded": True,
+        },
+        settings.billing_test_hmac_secret,
+    )
+    res = client.post("/billing/storekit/transactions", json={"signed_transaction": token})
+    assert res.status_code == 400
+
+
+def test_restore_keeps_highest_plan(client):
+    settings = get_settings()
+    complete = sign_test_transaction(
+        {
+            "product_id": settings.apple_iap_complete_yearly_id,
+            "original_transaction_id": "orig-restore-complete",
+        },
+        settings.billing_test_hmac_secret,
+    )
+    calendar = sign_test_transaction(
+        {
+            "product_id": settings.apple_iap_calendar_monthly_id,
+            "original_transaction_id": "orig-restore-calendar",
+        },
+        settings.billing_test_hmac_secret,
+    )
+    res = client.post(
+        "/billing/storekit/restore",
+        json={"signed_transactions": [complete, calendar]},
+    )
+    assert res.status_code == 200, res.text
+    assert res.json()["plan"] == "complete"
+
+
+def test_refund_notification_downgrades_plan(client):
+    settings = get_settings()
+    token = sign_test_transaction(
+        {
+            "product_id": settings.apple_iap_complete_monthly_id,
+            "original_transaction_id": "orig-notify-complete",
+        },
+        settings.billing_test_hmac_secret,
+    )
+    granted = client.post("/billing/storekit/transactions", json={"signed_transaction": token})
+    assert granted.status_code == 200
+    notice = sign_test_transaction(
+        {
+            "notificationType": "REFUND",
+            "original_transaction_id": "orig-notify-complete",
+            "product_id": settings.apple_iap_complete_monthly_id,
+        },
+        settings.billing_test_hmac_secret,
+    )
+    res = client.post("/billing/storekit/notifications", json={"signedPayload": notice})
+    assert res.status_code == 200, res.text
+    assert res.json()["updated"] is True
+    after = client.get("/billing/entitlements")
+    assert after.json()["plan"] == "free"
+
+
 def test_production_profile_rejects_test_purchase(monkeypatch, tmp_path, test_database_url, engine):
     monkeypatch.setenv("DATABASE_URL", test_database_url)
     monkeypatch.setenv("STORAGE_ROOT", str(tmp_path / "uploads"))

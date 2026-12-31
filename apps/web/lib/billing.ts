@@ -36,6 +36,7 @@ export type Entitlement = {
 type StoreKitPlugin = {
   purchase(options: { productId: string }): Promise<{ signedTransaction: string; productId: string }>;
   restore(): Promise<{ signedTransactions: string[] }>;
+  finish(options: { productId: string }): Promise<void>;
 };
 
 const StoreKit = registerPlugin<StoreKitPlugin>("StoreKit");
@@ -51,10 +52,12 @@ export function loadEntitlements(): Promise<Entitlement> {
 export async function purchaseProduct(productId: string): Promise<Entitlement> {
   if (Capacitor.isNativePlatform()) {
     const result = await StoreKit.purchase({ productId });
-    return apiPost<Entitlement>("/billing/storekit/transactions", {
+    const entitlement = await apiPost<Entitlement>("/billing/storekit/transactions", {
       signed_transaction: result.signedTransaction,
       product_id: productId,
     });
+    await StoreKit.finish({ productId });
+    return entitlement;
   }
   return apiPost<Entitlement>("/billing/test/purchase", { product_id: productId });
 }

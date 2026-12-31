@@ -31,6 +31,7 @@ def test_schema_contains_required_ownership_and_determinism_columns(db_session):
     assert "subscriptions" in tables
     assert "entitlements" in tables
     assert "usage_ledger" in tables
+    assert "billing_transactions" in tables
     subscription_cols = {c["name"] for c in inspector.get_columns("subscriptions")}
     entitlement_cols = {c["name"] for c in inspector.get_columns("entitlements")}
     usage_cols = {c["name"] for c in inspector.get_columns("usage_ledger")}

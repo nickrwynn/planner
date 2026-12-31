@@ -19,10 +19,12 @@ from app.schemas.billing import (
 )
 from app.services.billing import (
     apply_signed_transaction,
+    apply_storekit_notification,
     catalog_payload,
     entitlement_payload,
     export_user_data,
     product_by_id,
+    restore_signed_transactions,
     start_trial_if_needed,
 )
 from app.services.storekit import sign_test_transaction, verify_signed_transaction
@@ -128,19 +130,14 @@ def restore_storekit(
     db: Session = Depends(get_db_from_request),
     user: User = Depends(get_current_user),
 ):
-    last = None
-    for token in body.signed_transactions:
-        last = apply_signed_transaction(db, user, token)
-    if last is None:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="No transactions to restore")
-    return last
+    return restore_signed_transactions(db, user, body.signed_transactions)
 
 
 @router.post("/storekit/notifications")
 def storekit_notifications(body: StoreKitNotificationIn, db: Session = Depends(get_db_from_request)):
     settings = get_settings()
     payload = verify_signed_transaction(body.signedPayload, settings)
-    return {"ok": True, "notification": payload.get("notificationType") or payload.get("notification_type")}
+    return apply_storekit_notification(db, payload)
 
 
 @router.get("/export")

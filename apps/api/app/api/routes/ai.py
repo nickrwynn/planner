@@ -61,7 +61,7 @@ from app.ai.study_lab import (
 )
 from app.models.study_artifact import StudyArtifact
 from app.models.user import User
-from app.services.billing import record_ai_usage_ledger, require_ai_budget
+from app.services.billing import record_ai_usage_ledger, refund_ai_reservation, require_ai_budget
 
 router = APIRouter(prefix="/ai", tags=["ai"])
 
@@ -509,10 +509,14 @@ def ask(payload: AskRequest, db: Session = Depends(get_db_from_request), user=De
             },
         )
     except HTTPException:
+        refund_ai_reservation(db, user, "/ai/ask")
         raise
     except Exception:
         _fail_reservation(db, reservation, llm=llm, ctx=ctx)
+        refund_ai_reservation(db, user, "/ai/ask")
         raise
+    if provider == "fallback" or provider_failed:
+        refund_ai_reservation(db, user, "/ai/ask")
 
     return AskResponse(conversation_id=convo.id, answer=answer, citations=citations)
 
@@ -576,6 +580,7 @@ def complete(payload: CompleteRequest, db: Session = Depends(get_db_from_request
     """Cloud backup for text completion; on-device handles the common case."""
     require_ai_budget(db, user, "/ai/complete")
     if not is_llm_configured():
+        refund_ai_reservation(db, user, "/ai/complete")
         return CompleteResponse(completion="", provider=None)
 
     start = time.perf_counter()
@@ -597,6 +602,7 @@ def complete(payload: CompleteRequest, db: Session = Depends(get_db_from_request
     except Exception:
         _fail_reservation(db, reservation, provider="cursor", llm=llm or getattr(ctx, "last_llm", None), ctx=ctx)
         # Never surface a completion failure to the editor — just offer nothing.
+        refund_ai_reservation(db, user, "/ai/complete")
         return CompleteResponse(completion="", provider=None)
 
     text = (llm.content or "").strip().strip('"')
@@ -631,6 +637,7 @@ def complete(payload: CompleteRequest, db: Session = Depends(get_db_from_request
 def handwriting(payload: HandwritingRequest, db: Session = Depends(get_db_from_request), user=Depends(get_current_user)):
     require_ai_budget(db, user, "/ai/handwriting")
     if not is_llm_configured():
+        refund_ai_reservation(db, user, "/ai/handwriting")
         raise HTTPException(
             status_code=503,
             detail=(

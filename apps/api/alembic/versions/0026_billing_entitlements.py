@@ -78,8 +78,26 @@ def upgrade() -> None:
     )
     op.create_index("ix_usage_ledger_user_id", "usage_ledger", ["user_id"], unique=False)
 
+    op.create_table(
+        "billing_transactions",
+        sa.Column("id", sa.Uuid(), nullable=False),
+        sa.Column("user_id", sa.Uuid(), nullable=False),
+        sa.Column("original_transaction_id", sa.String(length=120), nullable=False),
+        sa.Column("product_id", sa.String(length=120), nullable=False),
+        sa.Column("plan", sa.String(length=30), nullable=False),
+        sa.Column("status", sa.String(length=30), nullable=False),
+        sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.func.now(), nullable=False),
+        sa.Column("updated_at", sa.DateTime(timezone=True), server_default=sa.func.now(), nullable=False),
+        sa.ForeignKeyConstraint(["user_id"], ["users.id"], ondelete="CASCADE"),
+        sa.PrimaryKeyConstraint("id"),
+        sa.UniqueConstraint("original_transaction_id", name="uq_billing_transactions_original_id"),
+    )
+    op.create_index("ix_billing_transactions_user_id", "billing_transactions", ["user_id"], unique=False)
+
 
 def downgrade() -> None:
+    op.drop_index("ix_billing_transactions_user_id", table_name="billing_transactions")
+    op.drop_table("billing_transactions")
     op.drop_index("ix_usage_ledger_user_id", table_name="usage_ledger")
     op.drop_table("usage_ledger")
     op.drop_index("ix_entitlements_user_id", table_name="entitlements")
