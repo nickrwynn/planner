@@ -6,8 +6,11 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from datetime import UTC, datetime
+
 from app.models.learning_event import LearningEvent
 from app.models.learning_path import LearningPath
+from app.models.study_execution import StudyFlowExecution
 from app.models.study_method import StudyMethod
 from app.models.study_template import StudyFlowTemplate, StudyFlowTemplateMethod, StudyFlowTemplateVersion
 from app.models.user import User
@@ -232,9 +235,9 @@ def list_templates(db: Session, *, user: User) -> list[StudyFlowTemplate]:
     ensure_registry(db)
     return list(
         db.execute(
-            select(StudyFlowTemplate).where(
-                (StudyFlowTemplate.user_id.is_(None)) | (StudyFlowTemplate.user_id == user.id)
-            )
+            select(StudyFlowTemplate)
+            .where((StudyFlowTemplate.user_id.is_(None)) | (StudyFlowTemplate.user_id == user.id))
+            .order_by(StudyFlowTemplate.updated_at.desc(), StudyFlowTemplate.created_at.desc())
         )
         .scalars()
         .all()
@@ -330,3 +333,291 @@ def record_event(db: Session, *, user: User, payload: dict, provenance: str = "u
     db.commit()
     db.refresh(event)
     return event
+
+
+def save_template_version(
+    db: Session,
+    *,
+    user: User,
+    template_id: UUID,
+    stages: list[dict],
+    name: str | None = None,
+) -> dict:
+    template = (
+        db.execute(select(StudyFlowTemplate).where(StudyFlowTemplate.id == template_id).with_for_update())
+        .scalars()
+        .first()
+    )
+    if not template or template.user_id not in (None, user.id):
+        raise ValueError("Template not found")
+    if template.user_id is None:
+        owned = (
+            db.execute(
+                select(StudyFlowTemplate)
+                .where(
+                    StudyFlowTemplate.user_id == user.id,
+                    StudyFlowTemplate.source_template_id == template.id,
+                    StudyFlowTemplate.is_default.is_(False),
+                )
+                .order_by(StudyFlowTemplate.updated_at.desc())
+                .with_for_update()
+            )
+            .scalars()
+            .first()
+        )
+        if owned:
+            template = owned
+            next_version = template.current_version + 1
+            template.current_version = next_version
+            if name:
+                template.name = name
+            db.add(template)
+        else:
+            # Copy default into a user-owned template rather than mutating the shared default.
+            template = StudyFlowTemplate(
+                user_id=user.id,
+                name=name or template.name,
+                subject_family=template.subject_family,
+                is_default=False,
+                current_version=1,
+                source_template_id=template.id,
+            )
+            db.add(template)
+            db.flush()
+            next_version = 1
+    else:
+        next_version = template.current_version + 1
+        template.current_version = next_version
+        if name:
+            template.name = name
+        db.add(template)
+    version = StudyFlowTemplateVersion(
+        template_id=template.id,
+        version=next_version,
+        stages_json=[{"key": key, "label": label} for key, label in STAGES],
+    )
+    db.add(version)
+    db.flush()
+    allowed = {key for key, _ in STAGES}
+    for stage in stages:
+        stage_key = stage.get("key")
+        if stage_key not in allowed:
+            raise ValueError(f"Invalid stage {stage_key}")
+        for idx, method in enumerate(stage.get("methods") or []):
+            db.add(
+                StudyFlowTemplateMethod(
+                    template_version_id=version.id,
+                    method_id=method["method_id"],
+                    method_version=int(method.get("method_version") or 1),
+                    stage_key=stage_key,
+                    sort_order=idx,
+                    enabled=bool(method.get("enabled", True)),
+                    config_json=method.get("config") or {},
+                )
+            )
+    db.commit()
+    detail = template_detail(db, user=user, template_id=template.id)
+    if not detail:
+        raise ValueError("Template not found")
+    return detail
+
+
+def restore_template_version(db: Session, *, user: User, template_id: UUID, version: int) -> dict:
+    template = db.get(StudyFlowTemplate, template_id)
+    if not template or template.user_id != user.id:
+        raise ValueError("Template not found")
+    old = (
+        db.execute(
+            select(StudyFlowTemplateVersion).where(
+                StudyFlowTemplateVersion.template_id == template.id,
+                StudyFlowTemplateVersion.version == version,
+            )
+        )
+        .scalars()
+        .first()
+    )
+    if not old:
+        raise ValueError("Version not found")
+    detail = template_detail(db, user=user, template_id=template.id)
+    # Rebuild stages from the requested version's methods.
+    methods = list(
+        db.execute(
+            select(StudyFlowTemplateMethod)
+            .where(StudyFlowTemplateMethod.template_version_id == old.id)
+            .order_by(StudyFlowTemplateMethod.stage_key, StudyFlowTemplateMethod.sort_order)
+        )
+        .scalars()
+        .all()
+    )
+    stages = []
+    for key, _label in STAGES:
+        stages.append(
+            {
+                "key": key,
+                "methods": [
+                    {
+                        "method_id": m.method_id,
+                        "method_version": m.method_version,
+                        "enabled": m.enabled,
+                        "config": m.config_json or {},
+                    }
+                    for m in methods
+                    if m.stage_key == key
+                ],
+            }
+        )
+    _ = detail
+    return save_template_version(db, user=user, template_id=template.id, stages=stages)
+
+
+def start_execution(
+    db: Session,
+    *,
+    user: User,
+    template_id: UUID,
+    learning_path_id: UUID | None = None,
+    control_mode: str = "manual",
+) -> StudyFlowExecution:
+    template = db.get(StudyFlowTemplate, template_id)
+    if not template or template.user_id not in (None, user.id):
+        raise ValueError("Template not found")
+    if learning_path_id is not None:
+        path = db.get(LearningPath, learning_path_id)
+        if path is None or path.user_id != user.id:
+            raise ValueError("Learning path not found")
+    run = StudyFlowExecution(
+        user_id=user.id,
+        learning_path_id=learning_path_id,
+        template_id=template.id,
+        template_version=template.current_version,
+        status="in_progress",
+        control_mode=control_mode if control_mode in {"manual", "ai_assisted", "adaptive"} else "manual",
+        current_stage_key="orientation",
+        current_method_index=0,
+        stage_states_json={key: "pending" for key, _ in STAGES},
+        started_at=datetime.now(UTC),
+    )
+    db.add(run)
+    db.commit()
+    db.refresh(run)
+    return run
+
+
+def skip_stage(db: Session, *, user: User, execution_id: UUID, stage_key: str) -> StudyFlowExecution:
+    run = (
+        db.execute(select(StudyFlowExecution).where(StudyFlowExecution.id == execution_id).with_for_update())
+        .scalars()
+        .first()
+    )
+    if not run or run.user_id != user.id:
+        raise ValueError("Execution not found")
+    allowed = {key for key, _ in STAGES}
+    if stage_key not in allowed:
+        raise ValueError(f"Invalid stage {stage_key}")
+    states = dict(run.stage_states_json or {})
+    states[stage_key] = "skipped"
+    run.stage_states_json = states
+    if run.current_stage_key == stage_key:
+        keys = [key for key, _ in STAGES]
+        next_key = None
+        for key in keys[keys.index(stage_key) + 1 :]:
+            if states.get(key) not in {"skipped", "completed"}:
+                next_key = key
+                break
+        if next_key:
+            run.current_stage_key = next_key
+            run.current_method_index = 0
+    if all((states.get(key) in {"skipped", "completed"}) for key, _ in STAGES):
+        run.status = "completed"
+        run.completed_at = datetime.now(UTC)
+    db.add(run)
+    db.commit()
+    db.refresh(run)
+    return run
+
+
+def apply_gate_failure(*, policy: str | None = None) -> dict:
+    chosen = policy or "targeted_remediation"
+    if chosen == "restart_sequence":
+        return {"policy": chosen, "action": "restart_sequence"}
+    return {"policy": "targeted_remediation", "action": "repeat_method_or_prerequisite"}
+
+
+LEGACY_ACTION_MAP = {
+    "read_aloud": "read_aloud",
+    "comment": "ask",
+    "ask_cursor": "ask",
+    "sample_problem": "sample_problem",
+    "summarize": "summarize",
+    "hide_recall_summarize": "hide_recall",
+    "flashcards": "flashcards",
+    "quiz": "quiz",
+}
+
+
+def import_legacy_template(db: Session, *, user: User, steps: list[dict], name: str = "Imported template") -> dict:
+    ensure_registry(db)
+    stages = {key: [] for key, _ in STAGES}
+    for step in steps:
+        action = str(step.get("action") or "")
+        if not action:
+            continue
+        method_id = LEGACY_ACTION_MAP.get(action, action)
+        stage = "consolidation" if method_id in {"quiz", "flashcards", "hide_recall"} else "acquisition"
+        if method_id == "sample_problem":
+            stage = "application"
+        if method_id == "summarize":
+            stage = "comprehension"
+        stages[stage].append(
+            {
+                "method_id": method_id,
+                "method_version": 1,
+                "enabled": True,
+                "config": {"legacy_action": action, "on_fail": step.get("on_fail"), "gate": step.get("gate")},
+            }
+        )
+    template = StudyFlowTemplate(
+        user_id=user.id,
+        name=name,
+        subject_family="general",
+        is_default=False,
+        current_version=0,
+    )
+    db.add(template)
+    db.flush()
+    return save_template_version(
+        db,
+        user=user,
+        template_id=template.id,
+        stages=[{"key": key, "methods": stages[key]} for key, _ in STAGES],
+        name=name,
+    )
+
+
+def propose_template_from_nl(message: str) -> dict:
+    text = (message or "").lower()
+    stages = []
+    for key, label in STAGES:
+        methods = []
+        if key == "orientation":
+            methods = [{"method_id": "read_aloud"}]
+        elif key == "acquisition":
+            methods = [{"method_id": "ask"}]
+        elif key == "comprehension":
+            methods = [{"method_id": "summarize"}]
+        elif key == "application":
+            methods = [{"method_id": "sample_problem"}]
+        elif key == "consolidation":
+            methods = [{"method_id": "quiz"}]
+        elif key == "retention_transfer":
+            methods = [{"method_id": "flashcards"}]
+        if "visual" in text and key == "acquisition":
+            methods.append({"method_id": "read_aloud"})
+        stages.append({"key": key, "label": label, "methods": methods})
+    return {
+        "saved": False,
+        "requires_approval": True,
+        "stages": stages,
+        "assumptions": ["This is a proposal. Inspect and edit before adopting."],
+    }
+

@@ -43,4 +43,6 @@ from app.models.study_template import (  # noqa: E402,F401
 )
 from app.models.learning_event import LearningEvent  # noqa: E402,F401
 from app.models.refresh_session import RefreshSession  # noqa: E402,F401
+from app.models.study_execution import StudyFlowExecution  # noqa: E402,F401
+
 
