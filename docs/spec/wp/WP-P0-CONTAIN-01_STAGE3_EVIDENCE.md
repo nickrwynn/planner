@@ -13,7 +13,7 @@ Do not treat this document as Gate 0B or live “not exposed” evidence. The li
 | Branch | `cursor/wp-p0-contain-01-a318` |
 | Base at branch creation | `d16d22550911ea2f58f08a647f1124c7ab3f58ac` |
 | Runtime files verified against | `9d023630edc930d7c36efb27ffe8c121306d8e6e` / current `main` app tree |
-| Candidate SHA | recorded after the Stage 2 commit |
+| Stage 2 implementation SHA | `e80c4c5dcbc0d397f20a1121efc7a1c9566cdfc1` |
 | Live origin | `https://54.174.177.206.sslip.io` (unchanged) |
 
 ## 2. Changed-file manifest
