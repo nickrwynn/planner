@@ -37,6 +37,18 @@ def _tokenize(text: str) -> set[str]:
 
 
 def score_summary(*, source_text: str, student_text: str) -> StudyFlowScoreRead:
+    from app.services.learning_methods import score_summary_rubric
+
+    rubric = score_summary_rubric(source_text=source_text, student_text=student_text)
+    return StudyFlowScoreRead(
+        score=rubric["score"],
+        coverage=rubric["coverage"],
+        verbatim_penalty=rubric.get("verbatim_penalty", 0.0),
+        feedback=rubric["feedback"],
+    )
+
+
+def score_summary_token_overlap(*, source_text: str, student_text: str) -> StudyFlowScoreRead:
     source_tokens = _tokenize(source_text)
     student_tokens = _tokenize(student_text)
     if not source_tokens or not student_tokens:
