@@ -65,11 +65,12 @@ def test_copied_summary_is_penalized(client):
         "/study-flows/score",
         json={
             "source_text": source,
-            "student_text": "A set is independent when none of its vectors can be built from the rest.",
+            "student_text": "Independence means each vector adds a direction that the others cannot produce, because none is a combination of the rest.",
         },
     ).json()
     assert copied["verbatim_penalty"] > 0
     assert copied["score"] < 0.95
+    assert copied["score"] < paraphrased["score"]
     assert "own words" in copied["feedback"].lower()
     assert paraphrased["verbatim_penalty"] == 0
 
