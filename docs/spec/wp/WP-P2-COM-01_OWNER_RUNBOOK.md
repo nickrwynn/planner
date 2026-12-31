@@ -29,4 +29,4 @@ Production remains **NO_GO**. This package does not deploy, rotate secrets, or i
 
 ## Rollback
 
-Redeploy the previous git SHA with the **same** `.env` secrets. If `0027` must be undone: `alembic downgrade 0026`. That drops billing tables only.
+Redeploy the previous git SHA with the **same** `.env` secrets. If `0029` must be undone: `alembic downgrade 0028`. That drops billing tables only.

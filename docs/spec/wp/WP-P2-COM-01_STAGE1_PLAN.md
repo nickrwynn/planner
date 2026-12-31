@@ -39,7 +39,7 @@ Stage 2 may change only:
 - `docs/spec/wp/WP-P2-COM-01_STAGE3_EVIDENCE.md`
 - `docs/spec/wp/WP-P2-COM-01_OWNER_RUNBOOK.md`
 - `docs/api/README.md` (route group listing only)
-- `apps/api/alembic/versions/0027_billing_entitlements.py`
+- `apps/api/alembic/versions/0029_billing_entitlements.py`
 - `apps/api/app/models/subscription.py`, `entitlement.py`, `usage_ledger.py`
 - `apps/api/app/db/base.py`
 - `apps/api/app/schemas/billing.py`
@@ -149,7 +149,7 @@ Register starts the 14-day Complete trial. Users without a billing row receive t
 
 ## 7. Rollback
 
-Revert the Stage 2 commits and downgrade Alembic `0027` → `0026`. Billing tables drop. Existing courses/tasks/notes remain. No production data migration in this package.
+Revert the Stage 2 commits and downgrade Alembic `0029` → `0028`. Billing tables drop. Existing courses/tasks/notes remain. No production data migration in this package.
 
 ## 8. Stage 2 acceptance gates
 
