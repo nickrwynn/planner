@@ -4,7 +4,7 @@
 **Plan:** [`WP-P0-AUTH-02A_STAGE1_PLAN.md`](WP-P0-AUTH-02A_STAGE1_PLAN.md)  
 **Candidate branch:** `cursor/wp-p0-auth-02a-254e`  
 **Plan base:** `5e4862a` (`WP-P0-AUTH-01`)  
-**Rebased onto:** `b1097c6` (`WP-P1-CAL-01`)  
+**Rebased onto:** `1748967` (`WP-P0-SEC-01`)  
 **Evidence date:** 2026-12-31  
 **Do not treat unexecuted CI jobs as passed.**
 
@@ -38,9 +38,9 @@ Environment: Linux, Python 3.12.3, Node v24.24.0. No production credentials. Doc
 
 | Command | Result |
 | --- | --- |
-| `python3 -m pytest -q` from `apps/api` | 277 passed after rebase onto `b1097c6` |
-| `python3 -m pytest --collect-only -q` from `apps/api` | 277 tests collected after rebase |
-| `python3 scripts/check_migrations.py` from `apps/api` | Migration integrity OK (26 files) |
+| `python3 -m pytest -q` from `apps/api` | 290 passed after rebase onto `1748967` |
+| `python3 -m pytest --collect-only -q` from `apps/api` | 290 tests collected after rebase |
+| `python3 scripts/check_migrations.py` from `apps/api` | Migration integrity OK (29 files) |
 | `pnpm --filter @planner/web typecheck` | pass |
 | `pnpm --filter @planner/web test:session` | 15 passed |
 
@@ -63,11 +63,11 @@ Existing tests were preserved. Hand-minted bearer fixtures now include `purpose=
 
 ## CI
 
-`main` collected 266 API tests after CAL-01. This package adds 11 tests, so the collection and pass-count assertions are 277. Dev and bearer Playwright discovery counts stay 79 and 6. The OPS-02 dedicated-secret test now passes the persisted OAuth-state `db` argument and still asserts the state is not signed with `AUTH_JWT_SECRET`.
+`main` collected 279 API tests after SEC-01. This package adds 11 tests, so the collection and pass-count assertions are 290. Dev and bearer Playwright discovery counts stay 79 and 6. The OPS-02 dedicated-secret test now passes the persisted OAuth-state `db` argument and still asserts the state is not signed with `AUTH_JWT_SECRET`.
 
 ## Migrations
 
-Alembic revision `0029` adds `oauth_states` after CAL-01 revision `0028`. Local chain check passed. Compose upgrade/downgrade remains a CI job.
+Alembic revision `0029` adds `oauth_states` after CAL-01 revision `0028`. Local chain check passed with a single head `0029`. Compose upgrade/downgrade remains a CI job. Commerce PR #17 also claims revision `0029` for billing, so this candidate stays unmerged until that collision is resolved against the then-current `main` head.
 
 ## Acceptance checklist
 
