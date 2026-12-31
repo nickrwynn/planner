@@ -587,6 +587,106 @@ def test_undo_does_not_rewrite_later_task_estimate_edits(client):
     assert client.get(f"/tasks/{notes['id']}").json()["estimated_minutes"] == 75
 
 
+def test_duration_subject_matches_twice_as_long_without_taking(client):
+    client.post("/tasks", json={"title": "Essay", "estimated_minutes": 60, "task_type": "assignment"})
+    client.post("/tasks", json={"title": "Chemistry", "estimated_minutes": 60, "task_type": "other"})
+    res = client.post(
+        "/calendar/alternatives",
+        json={
+            "horizon_start": "2026-04-06T08:00:00+00:00",
+            "horizon_end": "2026-04-08T20:00:00+00:00",
+            "text": "My assignment is twice as long as expected after Chemistry.",
+            "scope": "week",
+        },
+    )
+    assert res.status_code == 200
+    body = res.json()
+    assert body["count"] >= 1
+    minutes = _session_minutes(body["alternatives"])
+    assert minutes.get("Essay", 0) >= 120
+    assert minutes.get("Chemistry", 0) <= 60
+
+
+def test_named_done_task_does_not_double_remaining_work(client):
+    lab = client.post(
+        "/tasks", json={"title": "Lab report", "estimated_minutes": 60, "task_type": "assignment"}
+    ).json()
+    essay = client.post(
+        "/tasks", json={"title": "Essay", "estimated_minutes": 60, "task_type": "other"}
+    ).json()
+    done = client.patch(f"/tasks/{lab['id']}", json={"status": "done"})
+    assert done.status_code == 200
+    res = client.post(
+        "/calendar/alternatives",
+        json={
+            "horizon_start": "2026-04-06T08:00:00+00:00",
+            "horizon_end": "2026-04-08T20:00:00+00:00",
+            "text": "Lab report is taking twice as long as expected.",
+            "scope": "week",
+        },
+    )
+    assert res.status_code == 200
+    body = res.json()
+    assert body["count"] >= 1
+    minutes = _session_minutes(body["alternatives"])
+    assert minutes.get("Essay", 0) <= 60
+    proposal = client.get(f"/calendar/proposals/{body['alternatives'][0]['id']}").json()
+    assert proposal["payload"]["pending_intent"]["duration_target_ids"] == []
+    assert essay["id"] not in (proposal["payload"]["pending_intent"].get("duration_target_ids") or [])
+
+
+def test_empty_duration_targets_are_not_recomputed_on_approve(client):
+    essay = client.post(
+        "/tasks", json={"title": "Essay", "estimated_minutes": 60, "task_type": "assignment"}
+    ).json()
+    lab = client.post(
+        "/tasks", json={"title": "Lab report", "estimated_minutes": 60, "task_type": "assignment"}
+    ).json()
+    res = client.post(
+        "/calendar/alternatives",
+        json={
+            "horizon_start": "2026-04-06T08:00:00+00:00",
+            "horizon_end": "2026-04-08T20:00:00+00:00",
+            "text": "My assignment is taking twice as long as expected.",
+            "scope": "week",
+        },
+    )
+    assert res.status_code == 200
+    proposal_id = res.json()["alternatives"][0]["id"]
+    proposal = client.get(f"/calendar/proposals/{proposal_id}").json()
+    assert proposal["payload"]["pending_intent"]["duration_target_ids"] == []
+    patched = client.patch(f"/tasks/{lab['id']}", json={"task_type": "other"})
+    assert patched.status_code == 200
+    approved = client.post(f"/calendar/proposals/{proposal_id}/approve")
+    assert approved.status_code == 200
+    assert client.get(f"/tasks/{essay['id']}").json()["estimated_minutes"] == 60
+    assert client.get(f"/tasks/{lab['id']}").json()["estimated_minutes"] == 60
+
+
+def test_approval_persists_draft_duration_estimate(client):
+    task = client.post(
+        "/tasks", json={"title": "Essay", "estimated_minutes": 60, "task_type": "assignment"}
+    ).json()
+    res = client.post(
+        "/calendar/alternatives",
+        json={
+            "horizon_start": "2026-04-06T08:00:00+00:00",
+            "horizon_end": "2026-04-08T20:00:00+00:00",
+            "text": "My assignment is taking twice as long as expected.",
+            "scope": "week",
+        },
+    )
+    assert res.status_code == 200
+    proposal_id = res.json()["alternatives"][0]["id"]
+    proposal = client.get(f"/calendar/proposals/{proposal_id}").json()
+    assert proposal["payload"]["pending_intent"]["duration_estimates"][task["id"]] == 120
+    patched = client.patch(f"/tasks/{task['id']}", json={"estimated_minutes": 50})
+    assert patched.status_code == 200
+    approved = client.post(f"/calendar/proposals/{proposal_id}/approve")
+    assert approved.status_code == 200
+    assert client.get(f"/tasks/{task['id']}").json()["estimated_minutes"] == 120
+
+
 def test_reschedule_scope_required(client):
     res = client.post(
         "/calendar/reschedule",

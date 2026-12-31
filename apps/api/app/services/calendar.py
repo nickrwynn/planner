@@ -539,7 +539,10 @@ def approve_proposal(db: Session, *, user: User, proposal: ScheduleProposal, exp
     pending_intent = payload.get("pending_intent")
     synthetic_ids = set(payload.get("synthetic_task_ids") or [])
     if pending_intent:
-        apply_pending_intent_to_problem(problem, pending_intent, timezone_name=state.timezone)
+        known_tasks = list(db.execute(select(Task).where(Task.user_id == user.id)).scalars())
+        apply_pending_intent_to_problem(
+            problem, pending_intent, timezone_name=state.timezone, known_tasks=known_tasks
+        )
     rebuilt = SolveResult(
         status=proposal.solver_status,  # type: ignore[arg-type]
         sessions=[],
@@ -805,12 +808,28 @@ def _duration_clause(text: str) -> str:
 
 
 def _duration_subject(text: str) -> str:
-    match = re.search(r"(.+?)\s+(?:is\s+|are\s+)?taking twice as long", text)
+    match = re.search(r"(.+?)\s+(?:(?:is|are)\s+)?(?:taking\s+)?twice as long", text)
     return match.group(1).strip() if match else text
 
 
-def _duration_target_ids(problem: SchedulingProblem, pending: dict) -> set[str]:
+def _known_task_fields(task: object) -> tuple[str, str, str | None]:
+    task_id = str(getattr(task, "task_id", None) or getattr(task, "id"))
+    return task_id, str(getattr(task, "title", "") or ""), getattr(task, "task_type", None)
+
+
+def _duration_target_ids(
+    problem: SchedulingProblem,
+    pending: dict,
+    known_tasks: list | None = None,
+) -> set[str]:
     text = _duration_subject(_duration_clause(str(pending.get("text") or "").lower()))
+    known = [_known_task_fields(task) for task in (known_tasks if known_tasks is not None else problem.tasks)]
+    named_known = [item for item in known if _title_mentioned(item[1], text)]
+    if named_known:
+        longest = max(len(item[1].strip()) for item in named_known)
+        named_ids = {item[0] for item in named_known if len(item[1].strip()) == longest}
+        schedulable = {task.task_id for task in problem.tasks}
+        return named_ids & schedulable
     named = [task for task in problem.tasks if _title_mentioned(task.title or "", text)]
     if named:
         longest = max(len((task.title or "").strip()) for task in named)
@@ -878,6 +897,43 @@ def _preserved_minutes_for_task(
     return done_minutes
 
 
+def _approved_duration_estimate(task: Task, *, multiplier: float, preserved: int) -> int | None:
+    base = task.estimated_minutes if task.estimated_minutes is not None else 60
+    remaining = max(0, base - preserved)
+    if remaining <= 0:
+        return None
+    return preserved + max(1, int(round(remaining * multiplier)))
+
+
+def store_duration_estimates(
+    db: Session,
+    *,
+    user: User,
+    pending: dict,
+    req: SolveRequest,
+) -> None:
+    multiplier = float(pending.get("duration_multiplier") or 1.0)
+    if multiplier == 1.0:
+        return
+    state = get_or_create_state(db, user=user)
+    estimates: dict[str, int] = {}
+    for task_id in pending.get("duration_target_ids") or []:
+        try:
+            parsed = UUID(str(task_id))
+        except ValueError:
+            continue
+        task = db.execute(select(Task).where(Task.id == parsed, Task.user_id == user.id)).scalar_one_or_none()
+        if task is None:
+            continue
+        preserved = _preserved_minutes_for_task(
+            db, user=user, task=task, req=req, timezone_name=state.timezone
+        )
+        approved = _approved_duration_estimate(task, multiplier=multiplier, preserved=preserved)
+        if approved is not None:
+            estimates[str(task.id)] = approved
+    pending["duration_estimates"] = estimates
+
+
 def _persist_duration_targets(
     db: Session,
     *,
@@ -888,6 +944,7 @@ def _persist_duration_targets(
     multiplier = float(pending.get("duration_multiplier") or 1.0)
     if multiplier == 1.0:
         return
+    stored_estimates = pending.get("duration_estimates")
     state = get_or_create_state(db, user=user)
     for task_id in pending.get("duration_target_ids") or []:
         try:
@@ -897,16 +954,19 @@ def _persist_duration_targets(
         task = db.execute(select(Task).where(Task.id == parsed, Task.user_id == user.id)).scalar_one_or_none()
         if task is None:
             continue
-        base = task.estimated_minutes if task.estimated_minutes is not None else 60
+        if isinstance(stored_estimates, dict) and str(task.id) in stored_estimates:
+            task.estimated_minutes = int(stored_estimates[str(task.id)])
+            db.add(task)
+            continue
         preserved = 0
         if req is not None:
             preserved = _preserved_minutes_for_task(
                 db, user=user, task=task, req=req, timezone_name=state.timezone
             )
-        remaining = max(0, base - preserved)
-        if remaining <= 0:
+        approved = _approved_duration_estimate(task, multiplier=multiplier, preserved=preserved)
+        if approved is None:
             continue
-        task.estimated_minutes = preserved + max(1, int(round(remaining * multiplier)))
+        task.estimated_minutes = approved
         db.add(task)
 
 
@@ -937,7 +997,13 @@ def saturday_afternoon_window(tz_name: str, *, now: datetime | None = None) -> t
     return saturday.astimezone(timezone.utc), (saturday + timedelta(hours=5)).astimezone(timezone.utc)
 
 
-def apply_pending_intent_to_problem(problem: SchedulingProblem, pending: dict, *, timezone_name: str) -> None:
+def apply_pending_intent_to_problem(
+    problem: SchedulingProblem,
+    pending: dict,
+    *,
+    timezone_name: str,
+    known_tasks: list | None = None,
+) -> None:
     multiplier = 1.0
     prefer_personal = False
     for preference in pending.get("preferences") or []:
@@ -947,11 +1013,10 @@ def apply_pending_intent_to_problem(problem: SchedulingProblem, pending: dict, *
             prefer_personal = True
     # Target existing work before newly parsed tasks from the same sentence.
     if multiplier != 1.0:
-        stored_targets = pending.get("duration_target_ids")
-        if stored_targets:
-            targets = {str(task_id) for task_id in stored_targets}
+        if "duration_target_ids" in pending:
+            targets = {str(task_id) for task_id in (pending.get("duration_target_ids") or [])}
         else:
-            targets = _duration_target_ids(problem, pending)
+            targets = _duration_target_ids(problem, pending, known_tasks=known_tasks)
         pending["duration_multiplier"] = multiplier
         pending["duration_target_ids"] = sorted(targets)
         for task in problem.tasks:
@@ -1145,7 +1210,11 @@ def alternatives_for_user(db: Session, *, user: User, req: AlternativesRequest) 
         req = _apply_parsed_scope(req, pending.get("scope"), state.timezone)
     problem = build_problem_from_db(db, user=user, req=req)
     if pending:
-        apply_pending_intent_to_problem(problem, pending, timezone_name=state.timezone)
+        known_tasks = list(db.execute(select(Task).where(Task.user_id == user.id)).scalars())
+        apply_pending_intent_to_problem(
+            problem, pending, timezone_name=state.timezone, known_tasks=known_tasks
+        )
+        store_duration_estimates(db, user=user, pending=pending, req=req)
         synthetic_ids = [item["synthetic_id"] for item in pending.get("tasks") or []]
     generated = generate_alternatives(problem, req.profiles)
     stored = []
