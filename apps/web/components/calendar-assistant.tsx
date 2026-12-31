@@ -26,9 +26,15 @@ const SCOPES = [
   { id: "everything", label: "Replan everything" },
 ] as const;
 
-function horizon() {
+function horizon(scope: string) {
   const start = new Date();
-  const end = new Date(start.getTime() + 7 * 24 * 60 * 60 * 1000);
+  if (scope === "today") {
+    const end = new Date(start);
+    end.setHours(23, 59, 59, 999);
+    return { horizon_start: start.toISOString(), horizon_end: end.toISOString() };
+  }
+  const days = scope === "local" ? 1 : 7;
+  const end = new Date(start.getTime() + days * 24 * 60 * 60 * 1000);
   return { horizon_start: start.toISOString(), horizon_end: end.toISOString() };
 }
 
@@ -53,9 +59,16 @@ export function CalendarAssistant({ onCommitted }: { onCommitted?: () => void })
         clarification_questions?: string[];
       }>("/calendar/intent", { text });
       setAssumptions(intent.assumptions || []);
-      setQuestions(intent.clarification_needed ? intent.clarification_questions || [] : []);
+      const needsClarification = Boolean(intent.clarification_needed);
+      setQuestions(needsClarification ? intent.clarification_questions || [] : []);
+      if (needsClarification) {
+        setAlternatives([]);
+        setSelected(null);
+        setMessage("Answer the clarification before generating a schedule.");
+        return;
+      }
       const generated = await apiPost<AlternativesResponse>("/calendar/alternatives", {
-        ...horizon(),
+        ...horizon(scope),
         text,
         scope,
       });

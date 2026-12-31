@@ -8,8 +8,8 @@
 
 | Command | Result |
 | --- | --- |
-| `python3 -m pytest -q` from `apps/api` | **176 passed** |
-| `python3 -m pytest -q tests/test_calendar_intent.py tests/test_calendar_alternatives.py` | **8 passed** |
+| `python3 -m pytest -q` from `apps/api` | **179 passed** |
+| `python3 -m pytest -q tests/test_calendar_intent.py tests/test_calendar_alternatives.py` | **11 passed** |
 | `pnpm --filter @planner/web typecheck` | pass |
 | `pnpm --filter @planner/web lint` | pass (pre-existing hook warnings only) |
 
@@ -20,8 +20,10 @@ Playwright `e2e/calendar-assistant.spec.ts` was added and not executed on this V
 - Spec §28 fixtures parse without an LLM.
 - Intent suggestions set `may_commit=false` and `may_relax_hard_constraints=false`.
 - Alternatives drop duplicate signatures; drafts are not committed until approve.
+- Intent text does not create tasks, events, or constraints until approve. Reject leaves those writes unapplied.
 - Find-a-spot alternatives keep existing session times.
 - Reject leaves accepted work sessions unchanged.
+- Approved work sessions are loaded from `/calendar/blocks` onto the month grid and day timeline.
 
 ## Limitations
 

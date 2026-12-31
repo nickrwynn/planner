@@ -162,7 +162,12 @@ def calendar_alternatives(
     db: Session = Depends(get_db_from_request),
     user=Depends(get_current_user),
 ):
-    return calendar_service.alternatives_for_user(db, user=user, req=payload)
+    try:
+        return calendar_service.alternatives_for_user(db, user=user, req=payload)
+    except ValueError as exc:
+        if str(exc) == "STALE_PROPOSAL":
+            raise HTTPException(status_code=409, detail="STALE_PROPOSAL") from exc
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @router.post("/reschedule")
@@ -173,7 +178,12 @@ def calendar_reschedule(
 ):
     if payload.scope not in {"find_a_spot", "local", "today", "week", "everything"}:
         raise HTTPException(status_code=400, detail="invalid reschedule scope")
-    return calendar_service.alternatives_for_user(db, user=user, req=payload)
+    try:
+        return calendar_service.alternatives_for_user(db, user=user, req=payload)
+    except ValueError as exc:
+        if str(exc) == "STALE_PROPOSAL":
+            raise HTTPException(status_code=409, detail="STALE_PROPOSAL") from exc
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @router.post("/feasibility")

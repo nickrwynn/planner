@@ -55,7 +55,11 @@ def generate_alternatives(problem: SchedulingProblem, profiles: list[str] | None
         else:
             message = "No feasible schedule satisfies the hard constraints."
     elif len(alternatives) == 1:
-        message = "Only one feasible schedule exists for the current constraints."
+        incomplete = any(status not in {"OPTIMAL", "FEASIBLE"} for status in statuses)
+        if incomplete:
+            message = "Only one distinct feasible alternative is available from the profiles that completed."
+        else:
+            message = "Only one feasible schedule exists for the current constraints."
     return {
         "alternatives": alternatives,
         "count": len(alternatives),

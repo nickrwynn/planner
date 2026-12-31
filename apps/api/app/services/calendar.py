@@ -499,7 +499,12 @@ def approve_proposal(db: Session, *, user: User, proposal: ScheduleProposal, exp
         scope=proposal.scope,
         insert_task_ids=insert_ids,
     )
+    payload = proposal.payload_json or {}
     problem = build_problem_from_db(db, user=user, req=req)
+    pending_intent = payload.get("pending_intent")
+    synthetic_ids = set(payload.get("synthetic_task_ids") or [])
+    if pending_intent:
+        apply_pending_intent_to_problem(problem, pending_intent, timezone_name=state.timezone)
     rebuilt = SolveResult(
         status=proposal.solver_status,  # type: ignore[arg-type]
         sessions=[],
@@ -531,14 +536,22 @@ def approve_proposal(db: Session, *, user: User, proposal: ScheduleProposal, exp
         if s.get("locked") or s.get("completed"):
             continue
         task_id = s.get("task_id") or None
-        if not task_id:
+        if not task_id or task_id in synthetic_ids:
             continue
         task = db.execute(select(Task).where(Task.id == UUID(task_id), Task.user_id == user.id)).scalar_one_or_none()
         if not task or task.status == "done":
             raise ValueError("proposal references a missing or completed task")
 
     snapshot_calendar(db, user=user, reason="pre_approve")
+    id_map: dict[str, str] = {}
+    created_intent_tasks: list[str] = []
     try:
+        if pending_intent:
+            applied = apply_intent_side_effects(
+                db, user=user, text=pending_intent.get("text") or "", pending=pending_intent, bump=False
+            )
+            id_map = applied.get("task_id_map") or {}
+            created_intent_tasks = list(applied.get("created_task_ids") or [])
         existing_sessions = [b for b in list_blocks(db, user=user) if b.kind == "work_session"]
         existing_by_id = {str(b.id): b for b in existing_sessions}
         kept_ids = {str(s.get("block_id")) for s in sessions if s.get("block_id")}
@@ -556,10 +569,12 @@ def approve_proposal(db: Session, *, user: User, proposal: ScheduleProposal, exp
             if s.get("locked") or s.get("completed"):
                 continue
             task_id = s.get("task_id") or None
+            mapped = id_map.get(task_id, task_id) if task_id else None
+            persist_task_id = None if (not mapped or mapped in synthetic_ids) else UUID(mapped)
             db.add(
                 CalendarBlock(
                     user_id=user.id,
-                    task_id=UUID(task_id) if task_id else None,
+                    task_id=persist_task_id,
                     kind="work_session",
                     title=s.get("title") or "Work session",
                     start_at=datetime.fromisoformat(s["start"]),
@@ -576,6 +591,11 @@ def approve_proposal(db: Session, *, user: User, proposal: ScheduleProposal, exp
         db.commit()
     except Exception:
         db.rollback()
+        for task_id in created_intent_tasks:
+            task = db.execute(select(Task).where(Task.id == UUID(task_id), Task.user_id == user.id)).scalar_one_or_none()
+            if task:
+                db.delete(task)
+        db.commit()
         raise
     db.refresh(proposal)
     return proposal
@@ -707,31 +727,135 @@ def feasibility_for_user(db: Session, *, user: User, req: SolveRequest) -> dict:
     return workload_feasibility(problem)
 
 
-def apply_intent_side_effects(db: Session, *, user: User, text: str) -> dict:
-    state = get_or_create_state(db, user=user)
-    parsed = parse_intent(text, tz_name=state.timezone)
-    created_tasks = []
-    created_events = []
+def saturday_afternoon_window(tz_name: str, *, now: datetime | None = None) -> tuple[datetime, datetime]:
+    from zoneinfo import ZoneInfo
+
+    tz = ZoneInfo(tz_name or "UTC")
+    now_local = (now or datetime.now(timezone.utc)).astimezone(tz)
+    days = (5 - now_local.weekday()) % 7
+    saturday = (now_local + timedelta(days=days)).replace(hour=12, minute=0, second=0, microsecond=0)
+    if days == 0 and now_local >= saturday.replace(hour=17):
+        saturday = saturday + timedelta(days=7)
+    return saturday.astimezone(timezone.utc), (saturday + timedelta(hours=5)).astimezone(timezone.utc)
+
+
+def apply_pending_intent_to_problem(problem: SchedulingProblem, pending: dict, *, timezone_name: str) -> None:
+    for item in pending.get("tasks") or []:
+        deadline = datetime.fromisoformat(item["due_at"]) if item.get("due_at") else None
+        problem.tasks.append(
+            SchedulableTask(
+                task_id=item["synthetic_id"],
+                title=item["title"],
+                remaining_minutes=int(item.get("remaining_minutes") or 60),
+                deadline=deadline,
+                splittable=bool(item.get("splittable", True)),
+            )
+        )
+    for event in pending.get("events") or []:
+        problem.fixed.append(
+            Interval(
+                start=datetime.fromisoformat(event["start_at"]),
+                end=datetime.fromisoformat(event["end_at"]),
+                title=event.get("title") or "Event",
+                locked=True,
+                kind="event",
+            )
+        )
+    for constraint in pending.get("constraints") or []:
+        if constraint.get("type") == "min_sleep_minutes":
+            problem.min_sleep_minutes = int(constraint["value"])
+        if constraint.get("type") == "keep_free" and constraint.get("weekday") == "saturday":
+            start, end = saturday_afternoon_window(timezone_name)
+            problem.fixed.append(
+                Interval(start=start, end=end, title="Saturday afternoon free", locked=True, kind="fixed_commitment")
+            )
+        if constraint.get("type") == "horizon_deadline" and constraint.get("due_at"):
+            due = ensure_utc(datetime.fromisoformat(constraint["due_at"]))
+            if due < ensure_utc(problem.horizon_end):
+                problem.horizon_end = due
+            for task in problem.tasks:
+                if task.deadline is None or ensure_utc(task.deadline) > due:
+                    task.deadline = due
+    multiplier = 1.0
+    prefer_personal = False
+    for preference in pending.get("preferences") or []:
+        if preference.get("type") == "duration_multiplier":
+            multiplier = float(preference.get("value") or 1.0)
+        if preference.get("type") == "prefer_personal":
+            prefer_personal = True
+    if multiplier != 1.0:
+        for task in problem.tasks:
+            task.remaining_minutes = max(1, int(round(task.remaining_minutes * multiplier)))
+    if prefer_personal:
+        for task in problem.tasks:
+            title = (task.title or "").lower()
+            if "personal" in title or "project" in title:
+                task.priority += 5
+
+
+def build_pending_intent(text: str, *, tz_name: str) -> dict:
+    from uuid import uuid4
+
+    parsed = parse_intent(text, tz_name=tz_name)
+    tasks = []
     for item in parsed.tasks:
         remaining = int(item.get("remaining_minutes") or 60)
         recurrence = item.get("recurrence") or {}
         count = int(recurrence.get("count") or 1)
         for idx in range(count):
             title = item["title"] if count == 1 else f"{item['title']} {idx + 1}"
-            due = item.get("due_at")
-            task = Task(
-                user_id=user.id,
-                title=title,
-                task_type=item.get("task_type") or "other",
-                estimated_minutes=remaining if count == 1 else remaining,
-                due_at=datetime.fromisoformat(due) if due else None,
-                logistics_json={"splittable": item.get("splittable", True), "from_intent": True},
+            tasks.append(
+                {
+                    "synthetic_id": str(uuid4()),
+                    "title": title,
+                    "task_type": item.get("task_type") or "other",
+                    "remaining_minutes": remaining,
+                    "due_at": item.get("due_at"),
+                    "splittable": item.get("splittable", True),
+                }
             )
-            db.add(task)
-            db.commit()
-            db.refresh(task)
-            created_tasks.append(str(task.id))
-    for event in parsed.events:
+    return {
+        "text": text,
+        "tasks": tasks,
+        "events": parsed.events,
+        "constraints": parsed.constraints,
+        "preferences": parsed.preferences,
+        "clarification_needed": parsed.clarification_needed,
+        "clarification_questions": parsed.clarification_questions,
+        "assumptions": parsed.assumptions,
+    }
+
+
+def apply_intent_side_effects(
+    db: Session,
+    *,
+    user: User,
+    text: str,
+    pending: dict | None = None,
+    bump: bool = True,
+) -> dict:
+    state = get_or_create_state(db, user=user)
+    pending = pending or build_pending_intent(text, tz_name=state.timezone)
+    created_tasks = []
+    created_events = []
+    task_id_map: dict[str, str] = {}
+    for item in pending.get("tasks") or []:
+        due = item.get("due_at")
+        task = Task(
+            user_id=user.id,
+            title=item["title"],
+            task_type=item.get("task_type") or "other",
+            estimated_minutes=int(item.get("remaining_minutes") or 60),
+            due_at=datetime.fromisoformat(due) if due else None,
+            logistics_json={"splittable": item.get("splittable", True), "from_intent": True},
+        )
+        db.add(task)
+        db.commit()
+        db.refresh(task)
+        created_tasks.append(str(task.id))
+        if item.get("synthetic_id"):
+            task_id_map[item["synthetic_id"]] = str(task.id)
+    for event in pending.get("events") or []:
         block = CalendarBlock(
             user_id=user.id,
             kind="event",
@@ -746,48 +870,67 @@ def apply_intent_side_effects(db: Session, *, user: User, text: str) -> dict:
         db.commit()
         db.refresh(block)
         created_events.append(str(block.id))
-    for constraint in parsed.constraints:
+    for constraint in pending.get("constraints") or []:
         if constraint.get("type") == "min_sleep_minutes":
             state.min_sleep_minutes = int(constraint["value"])
             db.add(state)
             db.commit()
         if constraint.get("type") == "keep_free" and constraint.get("weekday") == "saturday":
-            # Next Saturday afternoon 12:00-17:00 local approximated in UTC via state tz.
-            from zoneinfo import ZoneInfo
-
-            tz = ZoneInfo(state.timezone)
-            now_local = datetime.now(timezone.utc).astimezone(tz)
-            days = (5 - now_local.weekday()) % 7
-            saturday = (now_local + timedelta(days=days)).replace(hour=12, minute=0, second=0, microsecond=0)
+            start, end = saturday_afternoon_window(state.timezone)
             db.add(
                 CalendarBlock(
                     user_id=user.id,
                     kind="fixed_commitment",
                     title="Saturday afternoon free",
-                    start_at=saturday.astimezone(timezone.utc),
-                    end_at=(saturday + timedelta(hours=5)).astimezone(timezone.utc),
+                    start_at=start,
+                    end_at=end,
                     locked=True,
                     timezone=state.timezone,
                     source="intent",
                 )
             )
             db.commit()
-    if created_tasks or created_events or parsed.constraints:
+    if bump and (created_tasks or created_events or pending.get("constraints")):
         bump_version(db, user=user, reason="apply_intent")
-    suggestion = suggest_intent(text, tz_name=state.timezone)
+    suggestion = suggest_intent(text or pending.get("text") or "", tz_name=state.timezone)
     suggestion["created_task_ids"] = created_tasks
     suggestion["created_event_ids"] = created_events
+    suggestion["task_id_map"] = task_id_map
     return suggestion
 
 
 def alternatives_for_user(db: Session, *, user: User, req: AlternativesRequest) -> dict:
-    if req.text:
-        apply_intent_side_effects(db, user=user, text=req.text)
-    problem = build_problem_from_db(db, user=user, req=req)
-    generated = generate_alternatives(problem, req.profiles)
     state = get_or_create_state(db, user=user)
+    if req.expected_version is not None and req.expected_version != state.calendar_version:
+        raise ValueError("STALE_PROPOSAL")
+    problem = build_problem_from_db(db, user=user, req=req)
+    pending = None
+    synthetic_ids: list[str] = []
+    if req.text:
+        pending = build_pending_intent(req.text, tz_name=state.timezone)
+        if pending.get("clarification_needed"):
+            return {
+                "alternatives": [],
+                "count": 0,
+                "message": "Need a detail before generating a schedule.",
+                "clarification_needed": True,
+                "clarification_questions": pending.get("clarification_questions") or [],
+                "assumptions": pending.get("assumptions") or [],
+                "calendar_version": state.calendar_version,
+            }
+        apply_pending_intent_to_problem(problem, pending, timezone_name=state.timezone)
+        synthetic_ids = [item["synthetic_id"] for item in pending.get("tasks") or []]
+    generated = generate_alternatives(problem, req.profiles)
     stored = []
     for alt in generated["alternatives"]:
+        payload = {
+            **alt,
+            "insert_task_ids": [str(i) for i in req.insert_task_ids],
+            "horizon_start": ensure_utc(req.horizon_start).isoformat(),
+            "horizon_end": ensure_utc(req.horizon_end).isoformat(),
+            "pending_intent": pending,
+            "synthetic_task_ids": synthetic_ids,
+        }
         proposal = ScheduleProposal(
             user_id=user.id,
             calendar_version=state.calendar_version,
@@ -795,14 +938,14 @@ def alternatives_for_user(db: Session, *, user: User, req: AlternativesRequest) 
             profile=alt["profile"],
             scope=req.scope,
             solver_status=alt["status"],
-            payload_json=alt,
+            payload_json=payload,
             validation_json=alt.get("validation"),
             explanation_json={"explanation": alt.get("explanation"), "message": generated.get("message")},
         )
         db.add(proposal)
         db.commit()
         db.refresh(proposal)
-        stored.append({"id": str(proposal.id), **alt, "calendar_version": state.calendar_version, "status": "draft"})
+        stored.append({"id": str(proposal.id), **payload, "calendar_version": state.calendar_version, "status": "draft"})
     generated["alternatives"] = stored
     generated["calendar_version"] = state.calendar_version
     return generated
