@@ -3,7 +3,7 @@
 **Package:** `WP-P0-AUTH-01`  
 **Plan:** [`WP-P0-AUTH-01_STAGE1_PLAN.md`](WP-P0-AUTH-01_STAGE1_PLAN.md)  
 **Candidate branch:** `cursor/wp-p0-auth-01-254e`  
-**Rebased onto:** `a4c17f4` (`WP-P0-CI-01`)  
+**Rebased onto:** `3d6af0e` (`WP-P0-CONTAIN-01`)  
 **Evidence date:** 2026-12-31  
 **Do not treat unexecuted CI jobs as passed.**
 
@@ -29,8 +29,8 @@ Environment: Linux, Python 3.12.3, Node v24.24.0. No production credentials.
 | Command | Result |
 | --- | --- |
 | `python3 -m pytest -q tests/test_auth_session_recovery.py tests/test_auth_bearer.py tests/test_auth_register_login.py` | 9 passed |
-| `python3 -m pytest -q` from `apps/api` | 151 passed |
-| Post-rebase `python3 -m pytest -q`, web typecheck, and `test:session` | 151 API tests passed; typecheck passed; 15 session tests passed |
+| `python3 -m pytest -q` from `apps/api` | 151 passed before CONTAIN-01; 158 passed after rebase onto `3d6af0e` |
+| Post-rebase `python3 -m pytest -q`, web typecheck, and `test:session` | 158 API tests passed; typecheck passed; 15 session tests passed |
 | `pnpm --filter @planner/web typecheck` | pass |
 | `pnpm --filter @planner/web lint` | pass; existing hook warnings only |
 | `pnpm --filter @planner/web test:session` | 15 passed |
@@ -66,7 +66,7 @@ Existing `test_register_claims_seed_user_without_password` was preserved.
 
 ## CI
 
-After rebase onto `a4c17f4`, `api_tests` collected 151 tests and failed the CI-01 assertion that expected 145. AUTH-01 adds 6 `/auth/me` and session-recovery API tests, so the collection and pass-count assertions are updated to 151. Existing tests are preserved. Dev and bearer Playwright discovery counts stay 79 and 6.
+After rebase onto `3d6af0e`, `main` expects 152 API tests because `WP-P0-CONTAIN-01` added 7 tests on top of the CI-01 baseline of 145. AUTH-01 adds 6 `/auth/me` and session-recovery API tests, so the collection and pass-count assertions are updated to 158. Existing tests are preserved. Dev and bearer Playwright discovery counts stay 79 and 6.
 
 ## Migrations
 
@@ -87,13 +87,13 @@ None.
 - No refresh or revocation yet (AUTH-03).
 - Account claiming is unchanged (AUTH-02A).
 - Local UI verification used a sqlite API with Redis down, so the dashboard showed a 503 from dependent data loads after a successful session check. That is an environment limitation, not a session-recovery failure. The signed-in chrome appeared and no raw bearer error was shown.
-- GitHub Actions e2e on baseline `main` remains red until `WP-P0-CI-01` lands.
+- GitHub Actions e2e on baseline `main` was restored by `WP-P0-CI-01`.
 
 ## Unresolved risks
 
 - Production root cause of the original TestFlight `Invalid bearer token` report is still unproven (secret rotation vs expiry).
-- CI evidence is pending the PR run and CI-01.
+- CI evidence is pending the PR run after rebase onto `3d6af0e`.
 
 ## Release recommendation
 
-Do not deploy from this package. Merge only after CI-01 is on `main` and required checks pass. Production verification is owner-only; see the runbook.
+Do not deploy from this package. Merge only after the PR is rebased onto current `main` and required checks pass. Production verification is owner-only; see the runbook.
