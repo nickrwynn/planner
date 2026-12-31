@@ -17,7 +17,10 @@ def test_bearer_client_does_not_use_shared_env_tokens():
     assert "NEXT_PUBLIC_DEV_BEARER_TOKEN" not in api_ts
     assert "API_BEARER_TOKEN" not in api_ts
     assert "DEV_BEARER_TOKEN" not in api_ts
-    assert "aos_access_token" in api_ts
+    assert "getStoredAccessToken" in api_ts
+    auth_ts = (_repo_root() / "apps" / "web" / "lib" / "auth.ts").read_text(encoding="utf-8")
+    assert "aos_access_token" in auth_ts
+    assert 'localStorage.getItem("aos_access_token")' not in api_ts
 
 
 def test_capacitor_pins_sslip_origin_and_disables_cleartext():

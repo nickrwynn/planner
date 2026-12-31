@@ -47,6 +47,7 @@ Access tokens live for 720 hours in `localStorage`. Logout only clears the brows
 - `apps/api/alembic/versions/0031_refresh_sessions.py` (new)
 - `apps/api/tests/test_auth_session_lifecycle.py` (new)
 - `apps/api/tests/test_contain_compose.py` (TTL default assertion only)
+- `apps/api/tests/test_sec_browser_native.py` (keep the no-shared-env-token assertions; point the session-token check at in-memory `getStoredAccessToken`)
 - `apps/web/lib/auth.ts`
 - `apps/web/lib/api.ts`
 - `apps/web/lib/session.ts`
