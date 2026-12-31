@@ -2,7 +2,7 @@
 
 **Package:** Dashboard, nav, workspace, accessibility  
 **Branch:** `cursor/wp-p2-ux-01-172b`  
-**Baseline:** `b8a0682ad58e8720ac8d6d44623f3fea27603b9a`  
+**Baseline:** `f26181387b7d6c33333267ffa00172988aba280d`  
 **Plan:** [`WP-P2-UX-01_STAGE1_PLAN.md`](WP-P2-UX-01_STAGE1_PLAN.md)  
 **Date:** 2026-12-31
 
@@ -13,7 +13,7 @@
 | `pnpm lint` | passed (existing hook warnings only) |
 | `pnpm --filter @planner/web typecheck` | passed |
 | `pnpm --filter @planner/web build` | passed; `/`, `/paths`, `/study`, `/library`, `/insights`, `/settings` emitted |
-| `python3 -m pytest -q` in `apps/api` | **323 passed** |
+| `python3 -m pytest -q` in `apps/api` | **334 passed** |
 | Playwright dev discovery | 82 tests |
 | Local Playwright walkthrough | passed: Today questions, approved nav, Learning Paths, Library Resources/Search, Settings accessibility; nonacademic path continuation opens `/paths/{id}` |
 
@@ -31,7 +31,7 @@ New e2e spec `apps/web/e2e/ux-nav.spec.ts` was added. Existing Dashboard heading
 
 ## Not executed here
 
-- GitHub Actions on the candidate SHA after rebasing onto `main` (`b8a0682`)
+- GitHub Actions on the candidate SHA after rebasing onto `main` (`f261813`)
 - Full Playwright CI suite
 - iPad device / VoiceOver pass
 
