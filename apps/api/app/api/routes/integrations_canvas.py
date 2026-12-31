@@ -73,7 +73,7 @@ def oauth_start(
     settings = get_settings()
     base_url = payload.base_url or settings.canvas_default_base_url
     try:
-        state = canvas_oauth.create_oauth_state(user_id=user.id, base_url=base_url)
+        state = canvas_oauth.create_oauth_state(db=db, user_id=user.id, base_url=base_url)
         authorize_url = canvas_oauth.build_authorize_url(base_url=base_url, state=state)
         return CanvasOAuthStartRead(authorize_url=authorize_url, state=state)
     except CanvasAPIError as exc:
@@ -96,7 +96,7 @@ def oauth_callback(
     if not code or not state:
         return RedirectResponse(url=f"{fail}&reason=missing_code", status_code=302)
     try:
-        claims = canvas_oauth.parse_oauth_state(state)
+        claims = canvas_oauth.parse_oauth_state(state, db=db)
         user_id = UUID(str(claims["sub"]))
         user = db.get(User, user_id)
         if not user:

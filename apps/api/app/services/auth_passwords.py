@@ -39,6 +39,7 @@ def mint_access_token(*, user_id: str, settings: Settings) -> str:
     ttl_hours = max(1, int(getattr(settings, "auth_jwt_ttl_hours", None) or 720))
     claims: dict = {
         "sub": str(user_id),
+        "purpose": "access",
         "iat": int(now.timestamp()),
         "exp": int((now + timedelta(hours=ttl_hours)).timestamp()),
     }

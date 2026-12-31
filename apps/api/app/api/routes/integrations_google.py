@@ -47,10 +47,11 @@ def google_status(db: Session = Depends(get_db_from_request), user=Depends(get_c
 @router.post("/oauth/start", response_model=GoogleOAuthStartRead)
 def oauth_start(
     payload: GoogleOAuthStartRequest = GoogleOAuthStartRequest(),
+    db: Session = Depends(get_db_from_request),
     user=Depends(get_current_user),
 ):
     try:
-        state = google_oauth.create_oauth_state(user_id=user.id, return_to=payload.return_to)
+        state = google_oauth.create_oauth_state(db=db, user_id=user.id, return_to=payload.return_to)
         authorize_url = google_oauth.build_authorize_url(state=state)
         return GoogleOAuthStartRead(authorize_url=authorize_url, state=state)
     except GoogleAPIError as exc:
@@ -72,7 +73,7 @@ def oauth_callback(
     if not code or not state:
         return RedirectResponse(url=_append_query(fail, google="error", reason="missing_code"), status_code=302)
     try:
-        claims = google_oauth.parse_oauth_state(state)
+        claims = google_oauth.parse_oauth_state(state, db=db)
         user_id = UUID(str(claims["sub"]))
         user = db.get(User, user_id)
         if not user:

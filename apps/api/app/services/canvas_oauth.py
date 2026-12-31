@@ -3,13 +3,15 @@ from __future__ import annotations
 from datetime import UTC, datetime, timedelta
 from typing import Any
 from urllib.parse import urlencode, urlparse
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import httpx
 import jwt
+from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
 from app.services.canvas_client import CanvasAPIError, normalize_canvas_base_url
+from app.services.oauth_state_store import consume_oauth_state, record_oauth_state
 
 
 def utcnow() -> datetime:
@@ -31,18 +33,24 @@ def _state_secret() -> str:
     return (settings.integrations_secret or settings.auth_jwt_secret or "dev-integrations-secret").strip()
 
 
-def create_oauth_state(*, user_id: UUID, base_url: str) -> str:
+def create_oauth_state(*, db: Session, user_id: UUID, base_url: str) -> str:
+    now = utcnow()
+    expires_at = now + timedelta(minutes=15)
+    jti = uuid4().hex
     payload = {
         "purpose": "canvas_oauth",
         "sub": str(user_id),
+        "jti": jti,
         "base_url": normalize_canvas_base_url(base_url),
-        "iat": int(utcnow().timestamp()),
-        "exp": int((utcnow() + timedelta(minutes=15)).timestamp()),
+        "iat": int(now.timestamp()),
+        "exp": int(expires_at.timestamp()),
     }
-    return jwt.encode(payload, _state_secret(), algorithm="HS256")
+    token = jwt.encode(payload, _state_secret(), algorithm="HS256")
+    record_oauth_state(db, jti=jti, purpose="canvas_oauth", user_id=user_id, expires_at=expires_at)
+    return token
 
 
-def parse_oauth_state(state: str) -> dict[str, Any]:
+def parse_oauth_state(state: str, *, db: Session) -> dict[str, Any]:
     try:
         claims = jwt.decode(
             state,
@@ -56,6 +64,9 @@ def parse_oauth_state(state: str) -> dict[str, Any]:
         raise CanvasAPIError("Invalid OAuth state purpose")
     if not claims.get("base_url"):
         raise CanvasAPIError("OAuth state missing base_url")
+    jti = str(claims.get("jti") or "").strip()
+    if not jti or not consume_oauth_state(db, jti=jti, purpose="canvas_oauth"):
+        raise CanvasAPIError("Invalid or expired OAuth state")
     return claims
 
 

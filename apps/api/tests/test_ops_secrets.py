@@ -11,6 +11,7 @@ import pytest
 
 from app.core.config import get_settings
 from app.main import create_app
+from app.models.user import User
 from app.services.canvas_oauth import create_oauth_state, parse_oauth_state
 from app.services.secret_crypto import decrypt_secret, encrypt_secret
 
@@ -60,17 +61,21 @@ def test_decrypt_reads_legacy_jwt_encrypted_credentials(monkeypatch):
     get_settings.cache_clear()
 
 
-def test_oauth_state_uses_dedicated_secret(monkeypatch):
+def test_oauth_state_uses_dedicated_secret(db_session, monkeypatch):
     monkeypatch.setenv("APP_ENV", "dev")
     monkeypatch.setenv("APP_RUNTIME_PROFILE", "dev")
     monkeypatch.setenv("AUTH_JWT_SECRET", "jwt-secret-aaaaaaaaaaaaaaaaaaaaaaaa")
     monkeypatch.setenv("INTEGRATIONS_SECRET", "integrations-secret-bbbbbbbbbbbbbbbb")
     monkeypatch.setenv("AUTH_OAUTH_STATE_SECRET", "oauth-state-secret-cccccccccccccccc")
     get_settings.cache_clear()
-    from uuid import uuid4
 
-    state = create_oauth_state(user_id=uuid4(), base_url="https://canvas.tamu.edu")
-    parse_oauth_state(state)
+    user = User(email="oauth-secret@test.dev", name="OAuth Secret")
+    db_session.add(user)
+    db_session.commit()
+    db_session.refresh(user)
+
+    state = create_oauth_state(db=db_session, user_id=user.id, base_url="https://canvas.tamu.edu")
+    parse_oauth_state(state, db=db_session)
     with pytest.raises(Exception):
         jwt.decode(state, "jwt-secret-aaaaaaaaaaaaaaaaaaaaaaaa", algorithms=["HS256"])
     get_settings.cache_clear()

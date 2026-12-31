@@ -3,12 +3,14 @@ from __future__ import annotations
 from datetime import UTC, datetime, timedelta
 from typing import Any
 from urllib.parse import urlencode
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import httpx
 import jwt
+from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
+from app.services.oauth_state_store import consume_oauth_state, record_oauth_state
 
 
 class GoogleAPIError(Exception):
@@ -36,18 +38,24 @@ def _state_secret() -> str:
     return (settings.integrations_secret or settings.auth_jwt_secret or "dev-integrations-secret").strip()
 
 
-def create_oauth_state(*, user_id: UUID, return_to: str | None = None) -> str:
+def create_oauth_state(*, db: Session, user_id: UUID, return_to: str | None = None) -> str:
+    now = utcnow()
+    expires_at = now + timedelta(minutes=15)
+    jti = uuid4().hex
     payload = {
         "purpose": "google_oauth",
         "sub": str(user_id),
+        "jti": jti,
         "return_to": return_to or "",
-        "iat": int(utcnow().timestamp()),
-        "exp": int((utcnow() + timedelta(minutes=15)).timestamp()),
+        "iat": int(now.timestamp()),
+        "exp": int(expires_at.timestamp()),
     }
-    return jwt.encode(payload, _state_secret(), algorithm="HS256")
+    token = jwt.encode(payload, _state_secret(), algorithm="HS256")
+    record_oauth_state(db, jti=jti, purpose="google_oauth", user_id=user_id, expires_at=expires_at)
+    return token
 
 
-def parse_oauth_state(state: str) -> dict[str, Any]:
+def parse_oauth_state(state: str, *, db: Session) -> dict[str, Any]:
     try:
         claims = jwt.decode(
             state,
@@ -59,6 +67,9 @@ def parse_oauth_state(state: str) -> dict[str, Any]:
         raise GoogleAPIError("Invalid or expired OAuth state") from exc
     if claims.get("purpose") != "google_oauth":
         raise GoogleAPIError("Invalid OAuth state purpose")
+    jti = str(claims.get("jti") or "").strip()
+    if not jti or not consume_oauth_state(db, jti=jti, purpose="google_oauth"):
+        raise GoogleAPIError("Invalid or expired OAuth state")
     return claims
 
 
