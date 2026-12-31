@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import re
 from datetime import datetime, timedelta, timezone
 from uuid import UUID
 
@@ -320,6 +319,7 @@ def build_problem_from_db(db: Session, *, user: User, req: SolveRequest) -> Sche
 
     scheduled_task_ids = {str(b.task_id) for b in blocks if b.kind == "work_session" and b.task_id}
     problem_tasks: list[SchedulableTask] = []
+    covered_task_ids: list[str] = []
     for task in tasks:
         logistics = task.logistics_json or {}
         if str(logistics.get("kind") or "") == "event":
@@ -367,6 +367,7 @@ def build_problem_from_db(db: Session, *, user: User, req: SolveRequest) -> Sche
                 done_minutes += int((occ.end - occ.start).total_seconds() // 60)
         remaining = max(0, remaining - done_minutes)
         if remaining <= 0:
+            covered_task_ids.append(str(task.id))
             continue
         problem_tasks.append(
             SchedulableTask(
@@ -379,7 +380,6 @@ def build_problem_from_db(db: Session, *, user: User, req: SolveRequest) -> Sche
                 max_session_minutes=int(logistics.get("max_session_minutes") or 120),
                 priority=int(task.priority_score or 0),
                 depends_on=depends.get(str(task.id), []),
-                task_type=task.task_type,
             )
         )
 
@@ -449,6 +449,7 @@ def build_problem_from_db(db: Session, *, user: User, req: SolveRequest) -> Sche
         custom_weights=req.custom_weights,
         timeout_seconds=req.timeout_seconds,
         insert_task_ids=insert_ids,
+        covered_task_ids=covered_task_ids,
     )
 
 
@@ -543,6 +544,14 @@ def approve_proposal(db: Session, *, user: User, proposal: ScheduleProposal, exp
             req=req,
             mastery_aware=bool(payload.get("mastery_aware")),
         )
+        stored_synthetic = set(payload.get("synthetic_task_ids") or [])
+        if stored_synthetic - synthetic_ids:
+            proposal.status = "stale"
+            proposal.solver_status = "STALE_PROPOSAL"
+            db.add(proposal)
+            db.commit()
+            raise ValueError("STALE_PROPOSAL")
+        synthetic_ids |= stored_synthetic
     else:
         problem = build_problem_from_db(db, user=user, req=req)
         synthetic_ids = set(payload.get("synthetic_task_ids") or [])
@@ -620,7 +629,8 @@ def approve_proposal(db: Session, *, user: User, proposal: ScheduleProposal, exp
                 continue
             task_id = s.get("task_id") or None
             mapped = id_map.get(task_id, task_id) if task_id else None
-            persist_task_id = None if (not mapped or mapped in synthetic_ids or task_id in synthetic_ids) else UUID(mapped)
+            learning_key = task_id if task_id in synthetic_ids and (not mapped or mapped in synthetic_ids) else None
+            persist_task_id = None if (not mapped or mapped in synthetic_ids) else UUID(mapped)
             db.add(
                 CalendarBlock(
                     user_id=user.id,
@@ -632,7 +642,8 @@ def approve_proposal(db: Session, *, user: User, proposal: ScheduleProposal, exp
                     timezone=state.timezone,
                     locked=False,
                     completed=False,
-                    source="solver",
+                    source="learning" if learning_key else "solver",
+                    external_event_id=learning_key,
                 )
             )
         proposal.status = "approved"
@@ -1237,8 +1248,23 @@ def build_problem_from_learning(
     extras = extra_tasks_from_demand(demand)
     existing_ids = {task.task_id for task in problem.tasks}
     synthetic_ids: set[str] = set()
+    preserved_minutes: dict[str, int] = {}
+    for block in list_blocks(db, user=user):
+        if block.kind != "work_session" or not block.external_event_id:
+            continue
+        if block.source != "learning":
+            continue
+        # A completed sitting does not cover the next StudyFlow stage.
+        if block.completed:
+            continue
+        minutes = int((ensure_utc(block.end_at) - ensure_utc(block.start_at)).total_seconds() // 60)
+        preserved_minutes[block.external_event_id] = preserved_minutes.get(block.external_event_id, 0) + minutes
     for extra in extras:
         if extra.task_id in existing_ids:
+            continue
+        extra.remaining_minutes = max(0, extra.remaining_minutes - preserved_minutes.get(extra.task_id, 0))
+        if extra.remaining_minutes <= 0:
+            synthetic_ids.add(extra.task_id)
             continue
         problem.tasks.append(extra)
         synthetic_ids.add(extra.task_id)

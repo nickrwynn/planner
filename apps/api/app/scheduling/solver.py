@@ -74,6 +74,17 @@ def _frozen_sessions(problem: SchedulingProblem) -> list[Interval]:
             # Unassigned work sessions are not regenerated from task chunks.
             frozen.append(session)
             continue
+        if session.task_id not in {task.task_id for task in problem.tasks}:
+            # Covered tasks were omitted because preserved sessions already hold the effort.
+            # Keep sessions that preservation already counted; drop only in-window leftovers.
+            if session.task_id in set(problem.covered_task_ids):
+                start = ensure_utc(session.start)
+                if problem.scope == "find_a_spot" or start < window_start or start >= window_end:
+                    frozen.append(session)
+                continue
+            # Sessions for tasks outside this problem stay on the calendar.
+            frozen.append(session)
+            continue
         if problem.scope == "find_a_spot":
             frozen.append(session)
             continue

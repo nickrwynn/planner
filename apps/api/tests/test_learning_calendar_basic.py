@@ -88,3 +88,98 @@ def test_from_learning_approve_creates_sessions_only_after_approval(client):
     assert approved.status_code == 200
     blocks = client.get("/calendar/blocks").json()
     assert any(b["kind"] == "work_session" for b in blocks)
+
+
+def test_learning_approval_keeps_excluded_note_sessions(client):
+    note = client.post(
+        "/tasks",
+        json={"title": "Scratch note", "estimated_minutes": 30, "logistics_json": {"kind": "note"}},
+    ).json()
+    kept = client.post(
+        "/calendar/blocks",
+        json={
+            "kind": "work_session",
+            "title": "Note session",
+            "task_id": note["id"],
+            "start_at": "2026-04-06T15:00:00+00:00",
+            "end_at": "2026-04-06T15:30:00+00:00",
+        },
+    ).json()
+    client.post("/tasks", json={"title": "Lab writeup", "estimated_minutes": 60, "task_type": "assignment"})
+    start, end = _horizon()
+    body = client.post(
+        "/calendar/from-learning",
+        json={"horizon_start": start.isoformat(), "horizon_end": end.isoformat(), "scope": "week"},
+    ).json()
+    pid = body["alternatives"][0]["id"]
+    assert client.post(f"/calendar/proposals/{pid}/approve").status_code == 200
+    blocks = {b["id"]: b for b in client.get("/calendar/blocks").json()}
+    assert kept["id"] in blocks
+    assert blocks[kept["id"]]["title"] == "Note session"
+
+
+def test_completed_studyflow_session_does_not_block_later_stage(client, db_session):
+    from uuid import UUID
+    from app.models.calendar import CalendarBlock
+
+    course = client.post("/courses", json={"name": "Biology"}).json()
+    client.get(f"/study-flows/by-course/{course['id']}")
+    start, end = _horizon()
+    first = client.post(
+        "/calendar/from-learning",
+        json={"horizon_start": start.isoformat(), "horizon_end": end.isoformat(), "scope": "week"},
+    ).json()
+    assert client.post(f"/calendar/proposals/{first['alternatives'][0]['id']}/approve").status_code == 200
+    block = next(b for b in client.get("/calendar/blocks").json() if str(b["title"]).startswith("StudyFlow"))
+    row = db_session.get(CalendarBlock, UUID(block["id"]))
+    row.completed = True
+    db_session.add(row)
+    db_session.commit()
+    second = client.post(
+        "/calendar/from-learning",
+        json={"horizon_start": start.isoformat(), "horizon_end": end.isoformat(), "scope": "week"},
+    ).json()
+    titles = [s["title"] for alt in second["alternatives"] for s in alt["sessions"] if str(s["title"]).startswith("StudyFlow")]
+    assert titles
+
+
+def test_finished_run_marks_learning_draft_stale(client, db_session):
+    from uuid import UUID
+    from app.models.study_flow import StudyFlowRun
+
+    course = client.post("/courses", json={"name": "Chemistry"}).json()
+    flow = client.get(f"/study-flows/by-course/{course['id']}").json()
+    start, end = _horizon()
+    draft = client.post(
+        "/calendar/from-learning",
+        json={"horizon_start": start.isoformat(), "horizon_end": end.isoformat(), "scope": "week"},
+    ).json()
+    run = db_session.get(StudyFlowRun, UUID(flow["active_run"]["id"]))
+    run.status = "completed"
+    db_session.add(run)
+    db_session.commit()
+    approved = client.post(f"/calendar/proposals/{draft['alternatives'][0]['id']}/approve")
+    assert approved.status_code == 409
+    assert approved.json()["detail"] == "STALE_PROPOSAL"
+
+
+def test_approved_studyflow_session_is_not_scheduled_twice(client):
+    course = client.post("/courses", json={"name": "Biology"}).json()
+    client.get(f"/study-flows/by-course/{course['id']}")
+    start, end = _horizon()
+    first = client.post(
+        "/calendar/from-learning",
+        json={"horizon_start": start.isoformat(), "horizon_end": end.isoformat(), "scope": "week"},
+    ).json()
+    pid = first["alternatives"][0]["id"]
+    assert client.post(f"/calendar/proposals/{pid}/approve").status_code == 200
+    before = [b for b in client.get("/calendar/blocks").json() if str(b["title"]).startswith("StudyFlow")]
+    assert before
+    locked = client.patch(f"/calendar/blocks/{before[0]['id']}", json={"locked": True})
+    assert locked.status_code == 200
+    second = client.post(
+        "/calendar/from-learning",
+        json={"horizon_start": start.isoformat(), "horizon_end": end.isoformat(), "scope": "week"},
+    ).json()
+    sessions = [s for alt in second["alternatives"] for s in alt["sessions"] if str(s["title"]).startswith("StudyFlow")]
+    assert len(sessions) == 1
