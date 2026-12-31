@@ -11,7 +11,8 @@ def test_rubric_replaces_token_overlap_feedback(client):
     )
     assert res.status_code == 200
     body = res.json()
-    assert "Rubric score" in body["feedback"]
+    assert body["feedback"]
+    assert "Rubric score uses" not in body["feedback"]
     assert body["score"] > 0
 
 
@@ -55,6 +56,69 @@ def test_tic_stops_at_first_independent_success(client):
         },
     )
     assert res.json()["tic_ms"] == 3500
+
+
+def test_copied_summary_is_penalized(client):
+    source = "Linear independence means no vector is a combination of the others."
+    copied = client.post("/study-flows/score", json={"source_text": source, "student_text": source}).json()
+    paraphrased = client.post(
+        "/study-flows/score",
+        json={
+            "source_text": source,
+            "student_text": "A set is independent when none of its vectors can be built from the rest.",
+        },
+    ).json()
+    assert copied["verbatim_penalty"] > 0
+    assert copied["score"] < 0.95
+    assert "own words" in copied["feedback"].lower()
+    assert paraphrased["verbatim_penalty"] == 0
+
+
+def test_relationship_markers_need_source_overlap(client):
+    res = client.post(
+        "/study-flows/score",
+        json={
+            "source_text": "Linear independence means no vector is a combination of the others.",
+            "student_text": "Because therefore the weather is pleasant today and unrelated.",
+        },
+    ).json()
+    assert res["score"] < 0.5
+
+
+def test_empty_source_scores_zero(client):
+    res = client.post("/study-flows/score", json={"source_text": "a an", "student_text": "A clear explanation of the idea."})
+    assert res.json()["score"] == 0
+
+
+def test_prerequisite_matching_accepts_plural_and_failed_item(client):
+    ready = client.post(
+        "/learning/prerequisites",
+        json={"topic": "linear independence", "known": ["linear combinations"]},
+    )
+    assert ready.json()["ready"] is True
+    photo = client.post(
+        "/learning/prerequisites",
+        json={"topic": "plant biology", "known": ["cells"], "failed_item": "photosynthesis"},
+    )
+    assert "chlorophyll" in photo.json()["missing_prerequisites"]
+
+
+def test_infinite_numeric_answers_match(client):
+    ok = client.post("/learning/math-check", json={"left": "inf", "right": "inf"})
+    assert ok.json()["ok"] is True
+    bad = client.post("/learning/math-check", json={"left": "inf", "right": "-inf"})
+    assert bad.json()["ok"] is False
+
+
+def test_definitional_absolutes_are_not_automatic_misconceptions(client):
+    res = client.post(
+        "/study-flows/score",
+        json={
+            "source_text": "A square is a rectangle with four equal sides.",
+            "student_text": "A square is only a rectangle when all four sides are equal.",
+        },
+    ).json()
+    assert "always or never" not in res["feedback"].lower()
 
 
 def test_no_fixed_learning_styles(client):

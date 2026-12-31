@@ -43,7 +43,7 @@ def score_summary(*, source_text: str, student_text: str) -> StudyFlowScoreRead:
     return StudyFlowScoreRead(
         score=rubric["score"],
         coverage=rubric["coverage"],
-        verbatim_penalty=0.0,
+        verbatim_penalty=rubric.get("verbatim_penalty", 0.0),
         feedback=rubric["feedback"],
     )
 

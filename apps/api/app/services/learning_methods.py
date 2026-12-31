@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import math
 import re
 from dataclasses import dataclass
 
@@ -51,25 +52,38 @@ def _tokens(text: str) -> set[str]:
 def score_summary_rubric(*, source_text: str, student_text: str) -> dict:
     source = _tokens(source_text)
     student = _tokens(student_text)
-    if not student:
-        return {
-            "score": 0.0,
-            "coverage": 0.0,
-            "correctness": 0.0,
-            "relationships": 0.0,
-            "misconceptions": 1.0,
-            "clarity": 0.0,
-            "feedback": "Write an explanation in your own words that covers the main ideas.",
-            "assisted": False,
-        }
+    empty = {
+        "score": 0.0,
+        "coverage": 0.0,
+        "correctness": 0.0,
+        "relationships": 0.0,
+        "misconceptions": 1.0,
+        "clarity": 0.0,
+        "verbatim_penalty": 0.0,
+        "feedback": "Write an explanation in your own words that covers the main ideas.",
+        "assisted": False,
+    }
+    if not student or not source:
+        return empty
     coverage = len(source & student) / max(len(source), 1)
     # Correctness hypothesis: student tokens that also appear in the source.
     correctness = len(source & student) / max(len(student), 1)
+    source_len = max(len((source_text or "").strip()), 1)
+    student_len = len((student_text or "").strip())
+    length_ratio = min(student_len / source_len, 1.0)
+    verbatim_penalty = 0.0
+    if correctness > 0.85 and coverage > 0.85 and length_ratio > 0.6:
+        verbatim_penalty = min(0.4, (correctness - 0.7) * length_ratio)
+        correctness = max(0.0, correctness - verbatim_penalty)
     relationship_markers = {"because", "therefore", "causes", "depends", "implies", "related"}
-    relationships = 1.0 if student & relationship_markers else min(1.0, coverage)
+    if student & relationship_markers and coverage >= 0.2:
+        relationships = min(1.0, coverage + 0.3)
+    else:
+        relationships = min(1.0, coverage)
     misconception_markers = {"always", "never", "only"}
-    misconceptions = 0.4 if student & misconception_markers and coverage < 0.4 else 0.0
-    clarity = min(1.0, len(student_text.strip()) / 180.0)
+    unsupported_absolutes = (student & misconception_markers) - source
+    misconceptions = 0.4 if unsupported_absolutes and coverage < 0.4 else 0.0
+    clarity = min(1.0, student_len / 180.0)
     score = (
         RUBRIC_WEIGHTS["correctness"] * correctness
         + RUBRIC_WEIGHTS["coverage"] * coverage
@@ -77,26 +91,62 @@ def score_summary_rubric(*, source_text: str, student_text: str) -> dict:
         + RUBRIC_WEIGHTS["misconceptions"] * (1.0 - misconceptions)
         + RUBRIC_WEIGHTS["clarity"] * clarity
     )
+    if verbatim_penalty >= 0.15:
+        feedback = "Too close to the source. Rewrite in your own words while keeping key concepts."
+    elif coverage < 0.35:
+        feedback = "Low coverage of source ideas. Re-read and include more of the main points."
+    elif relationships < 0.35:
+        feedback = "Name how the ideas connect, for example why one concept depends on another."
+    elif misconceptions > 0:
+        feedback = "Check absolute claims such as always or never against the source."
+    elif score >= 0.75:
+        feedback = "Strong coverage with your own phrasing. Ready for review cards."
+    else:
+        feedback = "Decent start. Expand on missing concepts before moving on."
     return {
-        "score": round(score, 3),
+        "score": round(max(0.0, min(1.0, score)), 3),
         "coverage": round(coverage, 3),
         "correctness": round(correctness, 3),
         "relationships": round(relationships, 3),
         "misconceptions": round(misconceptions, 3),
         "clarity": round(clarity, 3),
-        "feedback": "Rubric score uses correctness, coverage, relationships, misconceptions, and clarity.",
+        "verbatim_penalty": round(verbatim_penalty, 3),
+        "feedback": feedback,
         "assisted": False,
     }
 
 
+def _normalize_phrase(value: str) -> str:
+    text = re.sub(r"[^a-z0-9\s]+", " ", (value or "").lower())
+    words = []
+    for word in text.split():
+        if word.endswith("s") and len(word) > 3:
+            word = word[:-1]
+        words.append(word)
+    return " ".join(words)
+
+
+def _knows_prerequisite(known: list[str], prerequisite: str) -> bool:
+    needed = _normalize_phrase(prerequisite)
+    needed_tokens = set(needed.split())
+    for item in known:
+        have = _normalize_phrase(item)
+        if not have:
+            continue
+        if needed == have or needed in have or have in needed:
+            return True
+        have_tokens = set(have.split())
+        if needed_tokens and needed_tokens <= have_tokens:
+            return True
+    return False
+
+
 def diagnose_prerequisites(*, topic: str, known: list[str], failed_item: str | None = None) -> dict:
-    topic_l = (topic or "").lower()
-    known_l = {k.lower() for k in known}
+    haystack = f"{topic or ''} {failed_item or ''}".lower()
     needed: list[str] = []
-    if "linear independence" in topic_l or "linear independence" in (failed_item or "").lower():
-        if "linear combination" not in known_l:
-            needed.append("linear combination")
-    if "photosynthesis" in topic_l and "chlorophyll" not in known_l:
+    if "linear independence" in haystack and not _knows_prerequisite(known, "linear combination"):
+        needed.append("linear combination")
+    if "photosynthesis" in haystack and not _knows_prerequisite(known, "chlorophyll"):
         needed.append("chlorophyll")
     return {
         "topic": topic,
@@ -123,9 +173,15 @@ def validate_numeric_equivalence(left: str, right: str, *, tolerance: float = 1e
         rv = float(right)
     except ValueError:
         return {"ok": False, "reason": "non_numeric", "scope": "numeric equality only"}
+    if math.isnan(lv) or math.isnan(rv):
+        matched = False
+    elif math.isinf(lv) or math.isinf(rv):
+        matched = lv == rv
+    else:
+        matched = abs(lv - rv) <= tolerance
     return {
-        "ok": abs(lv - rv) <= tolerance,
-        "reason": "within_tolerance" if abs(lv - rv) <= tolerance else "mismatch",
+        "ok": matched,
+        "reason": "within_tolerance" if matched else "mismatch",
         "scope": "numeric equality only; not a proof of symbolic identity",
     }
 
