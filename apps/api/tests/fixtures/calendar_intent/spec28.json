@@ -1,0 +1,18 @@
+{
+  "now": "2026-04-06T15:00:00+00:00",
+  "timezone": "UTC",
+  "cases": [
+    {"text": "I have an exam Friday and homework due Wednesday.", "expect_tasks": ["Exam", "Homework"]},
+    {"text": "I want to work out four times this week.", "expect_tasks": ["Workout"]},
+    {"text": "I need eight hours of sleep.", "expect_constraint": "min_sleep_minutes"},
+    {"text": "Keep Saturday afternoon free.", "expect_constraint": "keep_free"},
+    {"text": "I want to study programming six hours per week.", "expect_tasks": ["Study programming"]},
+    {"text": "I need to finish everything by Thursday.", "expect_constraint": "horizon_deadline"},
+    {"text": "I have an appointment tomorrow at 2 PM.", "expect_events": ["Appointment"]},
+    {"text": "My assignment is taking twice as long as expected.", "expect_preference": "duration_multiplier"},
+    {"text": "I didn't finish today's work.", "expect_scope": "today"},
+    {"text": "I want more time for personal projects.", "expect_preference": "prefer_personal"},
+    {"text": "Clear my evening without missing any deadlines.", "expect_scope": "today"},
+    {"text": "Generate a new schedule for the rest of the week.", "expect_scope": "week"}
+  ]
+}

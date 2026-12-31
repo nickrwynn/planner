@@ -8,6 +8,7 @@ import { apiDelete, apiGet, apiPatch, apiPost, toErrorMessage } from "../../lib/
 import { isStudyflowTask, studyflowHrefFromTask } from "../../lib/studyflow-nav";
 import { parseProblemsText, problemsToText } from "../../lib/due-schedule";
 import type { Course, Notebook, PlannerLabel, Resource, ResourceChunk, Task } from "../../lib/types";
+import { CalendarAssistant } from "../../components/calendar-assistant";
 
 type PlannerKind = "event" | "todo" | "homework" | "reading" | "note" | "focus" | "studyflow";
 type Difficulty = "red" | "yellow" | "green";
@@ -34,6 +35,14 @@ type CatalogOption = {
   title: string;
   label: string;
   target?: string;
+};
+
+type CalendarBlock = {
+  id: string;
+  kind: string;
+  title: string;
+  start_at: string;
+  end_at: string;
 };
 
 function startOfMonth(d: Date) {
@@ -128,6 +137,7 @@ export default function CalendarPage() {
   const router = useRouter();
   const [cursor, setCursor] = useState(() => startOfMonth(new Date()));
   const [tasks, setTasks] = useState<Task[]>([]);
+  const [blocks, setBlocks] = useState<CalendarBlock[]>([]);
   const [courses, setCourses] = useState<Course[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(true);
@@ -163,14 +173,16 @@ export default function CalendarPage() {
     setError(null);
     setIsLoading(true);
     try {
-      const [nextTasks, nextCourses, nextLabels] = await Promise.all([
+      const [nextTasks, nextCourses, nextLabels, nextBlocks] = await Promise.all([
         apiGet<Task[]>("/tasks?limit=200&offset=0"),
         apiGet<Course[]>("/courses"),
         apiGet<PlannerLabel[]>("/planner/labels"),
+        apiGet<CalendarBlock[]>("/calendar/blocks"),
       ]);
       setTasks(nextTasks);
       setCourses(nextCourses);
       setLabels(nextLabels);
+      setBlocks(nextBlocks);
     } catch (e) {
       setError(toErrorMessage(e));
     } finally {
@@ -406,6 +418,20 @@ export default function CalendarPage() {
     }
     return map;
   }, [tasks]);
+
+  const blocksByDay = useMemo(() => {
+    const map = new Map<string, CalendarBlock[]>();
+    for (const block of blocks) {
+      if (block.kind !== "work_session" && block.kind !== "event" && block.kind !== "fixed_commitment") continue;
+      const start = new Date(block.start_at);
+      if (Number.isNaN(start.getTime())) continue;
+      const key = dayKey(start);
+      const list = map.get(key) ?? [];
+      list.push(block);
+      map.set(key, list);
+    }
+    return map;
+  }, [blocks]);
 
   const undatedOpen = useMemo(
     () => tasks.filter((t) => t.status !== "done" && !t.due_at && plannerKind(t) !== "focus"),
@@ -909,6 +935,8 @@ export default function CalendarPage() {
         </p>
       </div>
 
+      <CalendarAssistant onCommitted={refresh} />
+
       <div className="card" style={{ display: "flex", justifyContent: "space-between", gap: 12, alignItems: "center" }}>
         <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
           <button type="button" onClick={() => setCursor((c) => addMonths(c, -1))} style={{ padding: "8px 12px" }}>
@@ -943,6 +971,7 @@ export default function CalendarPage() {
             {cells.map(({ date, inMonth }) => {
               const key = dayKey(date);
               const dayTasks = (tasksByDay.get(key) ?? []).filter((t) => plannerKind(t) !== "focus");
+              const dayBlocks = blocksByDay.get(key) ?? [];
               const isToday = sameDay(date, today);
               const isSelected = selectedDay ? sameDay(date, selectedDay) : false;
               return (
@@ -955,6 +984,11 @@ export default function CalendarPage() {
                   onClick={() => openDay(date)}
                 >
                   <div className="calendarDayNum">{date.getDate()}</div>
+                  {dayBlocks.slice(0, 2).map((block) => (
+                    <span key={block.id} className="calendarEvent" title={block.title}>
+                      {block.title}
+                    </span>
+                  ))}
                   {dayTasks.slice(0, 3).map((t) => {
                     const href = studyflowHrefFromTask(t);
                     if (href) {
@@ -1043,8 +1077,21 @@ export default function CalendarPage() {
                 }}
               >
                 <div style={{ display: "grid", gap: 16 }}>
-                  {dayPlan.events.length > 0 ? (
-                    <Section title="Timeline" color="var(--cat-timeline)" count={dayPlan.events.length}>
+                  {dayPlan.events.length > 0 || (selectedDay && (blocksByDay.get(dayKey(selectedDay)) ?? []).length > 0) ? (
+                    <Section
+                      title="Timeline"
+                      color="var(--cat-timeline)"
+                      count={dayPlan.events.length + (selectedDay ? (blocksByDay.get(dayKey(selectedDay)) ?? []).length : 0)}
+                    >
+                      {(selectedDay ? blocksByDay.get(dayKey(selectedDay)) ?? [] : []).map((block) => (
+                        <div key={block.id} style={{ fontSize: 13 }}>
+                          <span style={{ color: "var(--cat-timeline)", marginRight: 8 }}>
+                            {new Date(block.start_at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}
+                          </span>
+                          {block.title}
+                          <span style={{ color: "var(--fg-muted)", marginLeft: 8 }}>accepted session</span>
+                        </div>
+                      ))}
                       {dayPlan.events.map((t) => (
                         <PlannerItem key={t.id} task={t} showTime />
                       ))}

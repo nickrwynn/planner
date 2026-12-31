@@ -117,3 +117,13 @@ class ProposalAction(BaseModel):
 class RestoreRequest(BaseModel):
     snapshot_id: UUID
     expected_version: int | None = None
+
+
+class IntentRequest(BaseModel):
+    text: str
+    timezone: str | None = None
+
+
+class AlternativesRequest(SolveRequest):
+    profiles: list[str] | None = None
+    text: str | None = None
