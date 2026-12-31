@@ -87,6 +87,92 @@ def test_mastery_demand_uses_live_retention(client, db_session):
     assert reviews[0]["retention"] < 0.85
 
 
+def test_past_review_does_not_suppress_later_review(client, db_session):
+    from uuid import UUID
+    from app.models.calendar import CalendarBlock
+    from app.models.learning import LearnerState
+
+    concept = client.post("/learning/graph/nodes", json={"node_type": "concept", "title": "Series"}).json()
+    client.post(
+        "/learning/events",
+        json={"concept_id": concept["id"], "event_type": "assessment_failed", "outcome": "failed"},
+    )
+    start = datetime(2026, 4, 6, 12, 0, tzinfo=timezone.utc)
+    first = client.post(
+        "/calendar/from-learning/mastery",
+        json={"horizon_start": start.isoformat(), "horizon_end": (start + timedelta(days=2)).isoformat(), "scope": "week"},
+    )
+    assert first.status_code == 200
+    proposal_id = first.json()["alternatives"][0]["id"]
+    approved = client.post(f"/calendar/proposals/{proposal_id}/approve")
+    assert approved.status_code == 200
+    blocks = [b for b in client.get("/calendar/blocks").json() if b["kind"] == "work_session"]
+    assert blocks
+    block = db_session.get(CalendarBlock, UUID(blocks[0]["id"]))
+    block.completed = True
+    block.start_at = datetime.now(timezone.utc) - timedelta(hours=2)
+    block.end_at = datetime.now(timezone.utc) - timedelta(hours=1)
+    db_session.add(block)
+    state = db_session.query(LearnerState).filter(LearnerState.concept_id == UUID(concept["id"])).one()
+    state.mastery = 0.4
+    state.last_review_at = datetime.now(timezone.utc) - timedelta(days=8)
+    state.stability_hours = 24.0
+    db_session.add(state)
+    db_session.commit()
+    again = client.post(
+        "/calendar/from-learning/mastery",
+        json={
+            "horizon_start": datetime.now(timezone.utc).isoformat(),
+            "horizon_end": (datetime.now(timezone.utc) + timedelta(days=2)).isoformat(),
+            "scope": "week",
+        },
+    )
+    assert again.status_code == 200
+    titles = {session["title"] for alt in again.json()["alternatives"] for session in alt["sessions"]}
+    assert "Review session" in titles
+
+
+def test_release_proposal_drops_future_review_session(client, db_session):
+    from uuid import UUID
+    from app.models.learning import LearnerState
+
+    concept = client.post("/learning/graph/nodes", json={"node_type": "concept", "title": "Vectors"}).json()
+    client.post(
+        "/learning/events",
+        json={"concept_id": concept["id"], "event_type": "assessment_failed", "outcome": "failed"},
+    )
+    start = datetime.now(timezone.utc)
+    first = client.post(
+        "/calendar/from-learning/mastery",
+        json={"horizon_start": start.isoformat(), "horizon_end": (start + timedelta(days=2)).isoformat(), "scope": "week"},
+    )
+    assert first.status_code == 200
+    approved = client.post(f"/calendar/proposals/{first.json()['alternatives'][0]['id']}/approve")
+    assert approved.status_code == 200
+    assert any(b["title"] == "Review session" for b in client.get("/calendar/blocks").json())
+    state = db_session.query(LearnerState).filter(LearnerState.concept_id == UUID(concept["id"])).one()
+    state.mastery = 0.95
+    state.retention = 0.99
+    state.last_review_at = datetime.now(timezone.utc)
+    state.stability_hours = 240.0
+    db_session.add(state)
+    db_session.commit()
+    released = client.post(
+        "/calendar/from-learning/mastery",
+        json={
+            "horizon_start": datetime.now(timezone.utc).isoformat(),
+            "horizon_end": (datetime.now(timezone.utc) + timedelta(days=2)).isoformat(),
+            "scope": "week",
+        },
+    )
+    assert released.status_code == 200
+    body = released.json()
+    assert any(item["kind"] == "release_time" for item in body["demand"]["items"])
+    assert body["count"] >= 1
+    for alt in body["alternatives"]:
+        assert not any(session["title"] == "Review session" for session in alt["sessions"])
+
+
 def test_mastery_route_returns_conflict_for_stale_version(client):
     start = datetime(2026, 4, 6, 12, 0, tzinfo=timezone.utc)
     res = client.post(

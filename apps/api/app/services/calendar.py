@@ -1254,6 +1254,12 @@ def build_problem_from_learning(
     live_learning_ids = {extra.task_id for extra in extras}
     preserved_minutes: dict[str, int] = {}
     learning_keys: dict[str, str] = {}
+    now = datetime.now(timezone.utc)
+    review_ids = {
+        str(item["concept_id"])
+        for item in demand.get("items") or []
+        if item.get("kind") == "review" and item.get("concept_id")
+    }
     for block in list_blocks(db, user=user):
         if block.kind != "work_session" or not block.external_event_id:
             continue
@@ -1263,6 +1269,9 @@ def build_problem_from_learning(
         # A completed sitting does not cover the next StudyFlow stage.
         if block.completed:
             continue
+        # A finished review does not cover the next time retention falls.
+        if block.external_event_id in review_ids and ensure_utc(block.end_at) <= now:
+            continue
         minutes = int((ensure_utc(block.end_at) - ensure_utc(block.start_at)).total_seconds() // 60)
         preserved_minutes[block.external_event_id] = preserved_minutes.get(block.external_event_id, 0) + minutes
     mapped_sessions = []
@@ -1271,8 +1280,14 @@ def build_problem_from_learning(
         if not key:
             mapped_sessions.append(session)
             continue
-        # A covering task now owns this StudyFlow work; drop the earlier synthetic sitting.
-        if key not in live_learning_ids and not session.locked and not session.completed:
+        # Drop future unlocked sittings whose learning demand is gone: a covering task,
+        # a finished run, or released review time. Keep past sittings as history.
+        if (
+            key not in live_learning_ids
+            and not session.locked
+            and not session.completed
+            and ensure_utc(session.end) > now
+        ):
             continue
         mapped_sessions.append(replace(session, task_id=session.task_id or key))
     problem.existing_sessions = mapped_sessions
