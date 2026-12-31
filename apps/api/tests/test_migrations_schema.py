@@ -26,3 +26,18 @@ def test_schema_contains_required_ownership_and_determinism_columns(db_session):
     assert "user_id" in ai_message_cols
     assert "started_at" in job_cols
     assert "finished_at" in job_cols
+
+    tables = set(inspector.get_table_names())
+    assert "subscriptions" in tables
+    assert "entitlements" in tables
+    assert "usage_ledger" in tables
+    assert "billing_transactions" in tables
+    subscription_cols = {c["name"] for c in inspector.get_columns("subscriptions")}
+    entitlement_cols = {c["name"] for c in inspector.get_columns("entitlements")}
+    usage_cols = {c["name"] for c in inspector.get_columns("usage_ledger")}
+    assert "user_id" in subscription_cols
+    assert "trial_ends_at" in subscription_cols
+    assert "plan" in entitlement_cols
+    assert "features_json" in entitlement_cols
+    assert "kind" in usage_cols
+    assert "units" in usage_cols

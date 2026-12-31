@@ -8,5 +8,6 @@ public class BridgeViewController: CAPBridgeViewController {
         bridge?.registerPluginInstance(CanvasLoginPlugin())
         bridge?.registerPluginInstance(HandwritingPlugin())
         bridge?.registerPluginInstance(TextAssistPlugin())
+        bridge?.registerPluginInstance(StoreKitPlugin())
     }
 }

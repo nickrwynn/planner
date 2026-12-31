@@ -14,6 +14,7 @@
 - `/resources`, `/jobs`, `/search`
 - `/notebooks`, `/note-documents`, `/note-pages`
 - `/ai/*`
+- `/billing/*`
 
 ## Release-critical requirements
 

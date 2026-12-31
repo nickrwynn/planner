@@ -60,6 +60,12 @@ from app.ai.study_lab import (
     generate_summary,
 )
 from app.models.study_artifact import StudyArtifact
+from app.models.user import User
+from app.services.billing import record_ai_usage_ledger, refund_ai_reservation, require_ai_budget
+
+
+def _refund_failed_ai(db: Session, user: User, endpoint: str) -> None:
+    refund_ai_reservation(db, user, endpoint)
 
 router = APIRouter(prefix="/ai", tags=["ai"])
 
@@ -222,6 +228,10 @@ def _record_ai_usage(
     )
     db.add(log)
     db.commit()
+    if status == "ok":
+        user = db.get(User, user_id)
+        if user is not None:
+            record_ai_usage_ledger(db, user=user, endpoint=endpoint, metadata_json=metadata_json)
 
 
 def _record_usage_or_discard_artifact(db: Session, art, **kwargs) -> None:
@@ -313,6 +323,7 @@ def delete_conversation(
 
 @router.post("/ask", response_model=AskResponse)
 def ask(payload: AskRequest, db: Session = Depends(get_db_from_request), user=Depends(get_current_user)):
+    require_ai_budget(db, user, "/ai/ask")
     start = time.perf_counter()
     # Conversation handling
     convo: AIConversation | None = None
@@ -502,10 +513,14 @@ def ask(payload: AskRequest, db: Session = Depends(get_db_from_request), user=De
             },
         )
     except HTTPException:
+        refund_ai_reservation(db, user, "/ai/ask")
         raise
     except Exception:
         _fail_reservation(db, reservation, llm=llm, ctx=ctx)
+        refund_ai_reservation(db, user, "/ai/ask")
         raise
+    if provider == "fallback" or provider_failed:
+        refund_ai_reservation(db, user, "/ai/ask")
 
     return AskResponse(conversation_id=convo.id, answer=answer, citations=citations)
 
@@ -567,7 +582,9 @@ _COMPLETE_SYSTEM = (
 @router.post("/complete", response_model=CompleteResponse)
 def complete(payload: CompleteRequest, db: Session = Depends(get_db_from_request), user=Depends(get_current_user)):
     """Cloud backup for text completion; on-device handles the common case."""
+    require_ai_budget(db, user, "/ai/complete")
     if not is_llm_configured():
+        refund_ai_reservation(db, user, "/ai/complete")
         return CompleteResponse(completion="", provider=None)
 
     start = time.perf_counter()
@@ -589,6 +606,7 @@ def complete(payload: CompleteRequest, db: Session = Depends(get_db_from_request
     except Exception:
         _fail_reservation(db, reservation, provider="cursor", llm=llm or getattr(ctx, "last_llm", None), ctx=ctx)
         # Never surface a completion failure to the editor — just offer nothing.
+        refund_ai_reservation(db, user, "/ai/complete")
         return CompleteResponse(completion="", provider=None)
 
     text = (llm.content or "").strip().strip('"')
@@ -621,7 +639,9 @@ def complete(payload: CompleteRequest, db: Session = Depends(get_db_from_request
 
 @router.post("/handwriting", response_model=HandwritingResponse)
 def handwriting(payload: HandwritingRequest, db: Session = Depends(get_db_from_request), user=Depends(get_current_user)):
+    require_ai_budget(db, user, "/ai/handwriting")
     if not is_llm_configured():
+        refund_ai_reservation(db, user, "/ai/handwriting")
         raise HTTPException(
             status_code=503,
             detail=(
@@ -677,12 +697,14 @@ def handwriting(payload: HandwritingRequest, db: Session = Depends(get_db_from_r
         row = db.get(AIUsageLog, reservation.id) if reservation is not None else None
         if row is None or row.status == "reserved":
             _fail_reservation(db, reservation, llm=llm or getattr(ctx, "last_llm", None), ctx=ctx)
+        _refund_failed_ai(db, user, "/ai/handwriting")
         raise
     except Exception as exc:
         try:
             db.rollback()
         except Exception:
             pass
+        _refund_failed_ai(db, user, "/ai/handwriting")
         _record_ai_usage(
             db,
             user_id=user.id,
@@ -753,14 +775,17 @@ def regenerate_artifact(
     db: Session = Depends(get_db_from_request),
     user=Depends(get_current_user),
 ):
+    require_ai_budget(db, user, "/ai/artifacts/regenerate")
     art = db.get(StudyArtifact, artifact_id)
     if not art or art.user_id != user.id:
+        _refund_failed_ai(db, user, "/ai/artifacts/regenerate")
         raise HTTPException(status_code=404, detail="Artifact not found")
 
     source_ids = payload.resource_ids or []
     if not source_ids:
         source_ids = [UUID(str(x)) for x in (art.source_resource_ids_json or [])]
     if not source_ids:
+        _refund_failed_ai(db, user, "/ai/artifacts/regenerate")
         raise HTTPException(status_code=422, detail="No source resources available to regenerate artifact")
 
     course_id = payload.course_id if payload.course_id is not None else art.course_id
@@ -803,15 +828,19 @@ def regenerate_artifact(
             last_llm = ctx.last_llm
     except HTTPException:
         _fail_reservation(db, reservation, llm=last_llm or getattr(ctx, "last_llm", None), ctx=ctx)
+        _refund_failed_ai(db, user, "/ai/artifacts/regenerate")
         raise
     except ValueError as e:
         _fail_reservation(db, reservation, llm=last_llm or getattr(ctx, "last_llm", None), ctx=ctx)
+        _refund_failed_ai(db, user, "/ai/artifacts/regenerate")
         raise HTTPException(status_code=422, detail=str(e)) from e
     except ValidationError as e:
         _fail_reservation(db, reservation, llm=last_llm or getattr(ctx, "last_llm", None), ctx=ctx)
+        _refund_failed_ai(db, user, "/ai/artifacts/regenerate")
         raise HTTPException(status_code=422, detail=str(e)) from e
     except Exception:
         _fail_reservation(db, reservation, llm=last_llm or getattr(ctx, "last_llm", None), ctx=ctx)
+        _refund_failed_ai(db, user, "/ai/artifacts/regenerate")
         raise
     if reservation is not None:
         _record_usage_or_discard_artifact(
@@ -885,6 +914,7 @@ def export_artifact(
 
 @router.post("/summaries", response_model=SummaryResponse)
 def summaries(payload: GenerateBaseRequest, db: Session = Depends(get_db_from_request), user=Depends(get_current_user)):
+    require_ai_budget(db, user, "/ai/summaries")
     reservation = (
         _reserve_or_raise(db, user, endpoint="/ai/summaries", capability="study_artifact")
         if is_llm_configured()
@@ -909,12 +939,15 @@ def summaries(payload: GenerateBaseRequest, db: Session = Depends(get_db_from_re
             last_llm = ctx.last_llm
     except ValueError as e:
         _fail_reservation(db, reservation, llm=last_llm or getattr(ctx, "last_llm", None), ctx=ctx)
+        _refund_failed_ai(db, user, "/ai/summaries")
         raise HTTPException(status_code=422, detail=str(e)) from e
     except ValidationError as e:
         _fail_reservation(db, reservation, llm=last_llm or getattr(ctx, "last_llm", None), ctx=ctx)
+        _refund_failed_ai(db, user, "/ai/summaries")
         raise HTTPException(status_code=422, detail=str(e)) from e
     except Exception:
         _fail_reservation(db, reservation, llm=last_llm or getattr(ctx, "last_llm", None), ctx=ctx)
+        _refund_failed_ai(db, user, "/ai/summaries")
         raise
     obj = art.content_json or {}
     _record_usage_or_discard_artifact(
@@ -934,6 +967,7 @@ def summaries(payload: GenerateBaseRequest, db: Session = Depends(get_db_from_re
 
 @router.post("/flashcards", response_model=FlashcardsResponse)
 def flashcards(payload: GenerateBaseRequest, db: Session = Depends(get_db_from_request), user=Depends(get_current_user)):
+    require_ai_budget(db, user, "/ai/flashcards")
     reservation = (
         _reserve_or_raise(db, user, endpoint="/ai/flashcards", capability="study_artifact")
         if is_llm_configured()
@@ -959,12 +993,15 @@ def flashcards(payload: GenerateBaseRequest, db: Session = Depends(get_db_from_r
             last_llm = ctx.last_llm
     except ValueError as e:
         _fail_reservation(db, reservation, llm=last_llm or getattr(ctx, "last_llm", None), ctx=ctx)
+        _refund_failed_ai(db, user, "/ai/flashcards")
         raise HTTPException(status_code=422, detail=str(e)) from e
     except ValidationError as e:
         _fail_reservation(db, reservation, llm=last_llm or getattr(ctx, "last_llm", None), ctx=ctx)
+        _refund_failed_ai(db, user, "/ai/flashcards")
         raise HTTPException(status_code=422, detail=str(e)) from e
     except Exception:
         _fail_reservation(db, reservation, llm=last_llm or getattr(ctx, "last_llm", None), ctx=ctx)
+        _refund_failed_ai(db, user, "/ai/flashcards")
         raise
     obj = art.content_json or {}
     _record_usage_or_discard_artifact(
@@ -984,6 +1021,7 @@ def flashcards(payload: GenerateBaseRequest, db: Session = Depends(get_db_from_r
 
 @router.post("/quizzes", response_model=QuizResponse)
 def quizzes(payload: GenerateBaseRequest, db: Session = Depends(get_db_from_request), user=Depends(get_current_user)):
+    require_ai_budget(db, user, "/ai/quizzes")
     reservation = (
         _reserve_or_raise(db, user, endpoint="/ai/quizzes", capability="study_artifact")
         if is_llm_configured()
@@ -1009,12 +1047,15 @@ def quizzes(payload: GenerateBaseRequest, db: Session = Depends(get_db_from_requ
             last_llm = ctx.last_llm
     except ValueError as e:
         _fail_reservation(db, reservation, llm=last_llm or getattr(ctx, "last_llm", None), ctx=ctx)
+        _refund_failed_ai(db, user, "/ai/quizzes")
         raise HTTPException(status_code=422, detail=str(e)) from e
     except ValidationError as e:
         _fail_reservation(db, reservation, llm=last_llm or getattr(ctx, "last_llm", None), ctx=ctx)
+        _refund_failed_ai(db, user, "/ai/quizzes")
         raise HTTPException(status_code=422, detail=str(e)) from e
     except Exception:
         _fail_reservation(db, reservation, llm=last_llm or getattr(ctx, "last_llm", None), ctx=ctx)
+        _refund_failed_ai(db, user, "/ai/quizzes")
         raise
     obj = art.content_json or {}
     _record_usage_or_discard_artifact(
@@ -1034,6 +1075,7 @@ def quizzes(payload: GenerateBaseRequest, db: Session = Depends(get_db_from_requ
 
 @router.post("/sample-problems", response_model=SampleProblemsResponse)
 def sample_problems(payload: GenerateBaseRequest, db: Session = Depends(get_db_from_request), user=Depends(get_current_user)):
+    require_ai_budget(db, user, "/ai/sample-problems")
     reservation = (
         _reserve_or_raise(db, user, endpoint="/ai/sample-problems", capability="study_artifact")
         if is_llm_configured()
@@ -1063,12 +1105,15 @@ def sample_problems(payload: GenerateBaseRequest, db: Session = Depends(get_db_f
             last_llm = ctx.last_llm
     except ValueError as e:
         _fail_reservation(db, reservation, llm=last_llm or getattr(ctx, "last_llm", None), ctx=ctx)
+        _refund_failed_ai(db, user, "/ai/sample-problems")
         raise HTTPException(status_code=422, detail=str(e)) from e
     except ValidationError as e:
         _fail_reservation(db, reservation, llm=last_llm or getattr(ctx, "last_llm", None), ctx=ctx)
+        _refund_failed_ai(db, user, "/ai/sample-problems")
         raise HTTPException(status_code=422, detail=str(e)) from e
     except Exception:
         _fail_reservation(db, reservation, llm=last_llm or getattr(ctx, "last_llm", None), ctx=ctx)
+        _refund_failed_ai(db, user, "/ai/sample-problems")
         raise
     obj = art.content_json or {}
     _record_usage_or_discard_artifact(

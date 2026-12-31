@@ -15,6 +15,8 @@
 		A1C4B0031FED796500168520 /* CanvasLoginPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1C4B0021FED796500168520 /* CanvasLoginPlugin.swift */; };
 		A1C4B0051FED796500168520 /* HandwritingPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1C4B0041FED796500168520 /* HandwritingPlugin.swift */; };
 		A1C4B0071FED796500168520 /* TextAssistPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1C4B0061FED796500168520 /* TextAssistPlugin.swift */; };
+		A1C4B0091FED796500168520 /* StoreKitPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1C4B0081FED796500168520 /* StoreKitPlugin.swift */; };
+		A1C4B00B1FED796500168520 /* Products.storekit in Resources */ = {isa = PBXBuildFile; fileRef = A1C4B00A1FED796500168520 /* Products.storekit */; };
 		504EC30D1FED79650016851F /* Main.storyboard in Resources */ = {isa = PBXBuildFile; fileRef = 504EC30B1FED79650016851F /* Main.storyboard */; };
 		504EC30F1FED79650016851F /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 504EC30E1FED79650016851F /* Assets.xcassets */; };
 		504EC3121FED79650016851F /* LaunchScreen.storyboard in Resources */ = {isa = PBXBuildFile; fileRef = 504EC3101FED79650016851F /* LaunchScreen.storyboard */; };
@@ -30,6 +32,8 @@
 		A1C4B0021FED796500168520 /* CanvasLoginPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CanvasLoginPlugin.swift; sourceTree = "<group>"; };
 		A1C4B0041FED796500168520 /* HandwritingPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HandwritingPlugin.swift; sourceTree = "<group>"; };
 		A1C4B0061FED796500168520 /* TextAssistPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TextAssistPlugin.swift; sourceTree = "<group>"; };
+		A1C4B0081FED796500168520 /* StoreKitPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StoreKitPlugin.swift; sourceTree = "<group>"; };
+		A1C4B00A1FED796500168520 /* Products.storekit */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = Products.storekit; sourceTree = "<group>"; };
 		504EC30C1FED79650016851F /* Base */ = {isa = PBXFileReference; lastKnownFileType = file.storyboard; name = Base; path = Base.lproj/Main.storyboard; sourceTree = "<group>"; };
 		504EC30E1FED79650016851F /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		504EC3111FED79650016851F /* Base */ = {isa = PBXFileReference; lastKnownFileType = file.storyboard; name = Base; path = Base.lproj/LaunchScreen.storyboard; sourceTree = "<group>"; };
@@ -76,6 +80,8 @@
 				A1C4B0021FED796500168520 /* CanvasLoginPlugin.swift */,
 				A1C4B0041FED796500168520 /* HandwritingPlugin.swift */,
 				A1C4B0061FED796500168520 /* TextAssistPlugin.swift */,
+				A1C4B0081FED796500168520 /* StoreKitPlugin.swift */,
+				A1C4B00A1FED796500168520 /* Products.storekit */,
 				504EC30B1FED79650016851F /* Main.storyboard */,
 				504EC30E1FED79650016851F /* Assets.xcassets */,
 				504EC3101FED79650016851F /* LaunchScreen.storyboard */,
@@ -156,6 +162,7 @@
 				504EC30F1FED79650016851F /* Assets.xcassets in Resources */,
 				50379B232058CBB4000EE86E /* capacitor.config.json in Resources */,
 				504EC30D1FED79650016851F /* Main.storyboard in Resources */,
+				A1C4B00B1FED796500168520 /* Products.storekit in Resources */,
 				2FAD9763203C412B000D30F8 /* config.xml in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -172,6 +179,7 @@
 				A1C4B0031FED796500168520 /* CanvasLoginPlugin.swift in Sources */,
 				A1C4B0051FED796500168520 /* HandwritingPlugin.swift in Sources */,
 				A1C4B0071FED796500168520 /* TextAssistPlugin.swift in Sources */,
+				A1C4B0091FED796500168520 /* StoreKitPlugin.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

@@ -1,0 +1,114 @@
+{
+  "identifier" : "StudyFlowsProducts",
+  "nonRenewingSubscriptions" : [],
+  "products" : [],
+  "settings" : {
+    "_applicationInternalID" : "com.studyflows.app",
+    "_developerTeamID" : "TESTMODE",
+    "_failTransactionsEnabled" : false,
+    "_locale" : "en_US",
+    "_storefront" : "USA",
+    "_storeKitErrors" : []
+  },
+  "subscriptionGroups" : [
+    {
+      "id" : "studyflows_plans",
+      "localizations" : [],
+      "name" : "StudyFlows Plans",
+      "subscriptions" : [
+        {
+          "adHocOffers" : [],
+          "codeOffers" : [],
+          "displayPrice" : "4.99",
+          "familyShareable" : false,
+          "groupNumber" : 1,
+          "internalID" : "calendar_monthly",
+          "introductoryOffer" : null,
+          "localizations" : [
+            {
+              "description" : "StudyFlows Calendar monthly",
+              "displayName" : "Calendar Monthly",
+              "locale" : "en_US"
+            }
+          ],
+          "productID" : "com.studyflows.app.calendar.monthly",
+          "recurringSubscriptionPeriod" : "P1M",
+          "referenceName" : "Calendar Monthly",
+          "subscriptionGroupID" : "studyflows_plans",
+          "type" : "RecurringSubscription"
+        },
+        {
+          "adHocOffers" : [],
+          "codeOffers" : [],
+          "displayPrice" : "39.99",
+          "familyShareable" : false,
+          "groupNumber" : 2,
+          "internalID" : "calendar_yearly",
+          "introductoryOffer" : null,
+          "localizations" : [
+            {
+              "description" : "StudyFlows Calendar yearly",
+              "displayName" : "Calendar Yearly",
+              "locale" : "en_US"
+            }
+          ],
+          "productID" : "com.studyflows.app.calendar.yearly",
+          "recurringSubscriptionPeriod" : "P1Y",
+          "referenceName" : "Calendar Yearly",
+          "subscriptionGroupID" : "studyflows_plans",
+          "type" : "RecurringSubscription"
+        },
+        {
+          "adHocOffers" : [],
+          "codeOffers" : [],
+          "displayPrice" : "8.99",
+          "familyShareable" : false,
+          "groupNumber" : 3,
+          "internalID" : "complete_monthly",
+          "introductoryOffer" : {
+            "internalID" : "complete_trial",
+            "paymentMode" : "free",
+            "subscriptionPeriod" : "P2W"
+          },
+          "localizations" : [
+            {
+              "description" : "StudyFlows Complete monthly",
+              "displayName" : "Complete Monthly",
+              "locale" : "en_US"
+            }
+          ],
+          "productID" : "com.studyflows.app.complete.monthly",
+          "recurringSubscriptionPeriod" : "P1M",
+          "referenceName" : "Complete Monthly",
+          "subscriptionGroupID" : "studyflows_plans",
+          "type" : "RecurringSubscription"
+        },
+        {
+          "adHocOffers" : [],
+          "codeOffers" : [],
+          "displayPrice" : "79.99",
+          "familyShareable" : false,
+          "groupNumber" : 4,
+          "internalID" : "complete_yearly",
+          "introductoryOffer" : null,
+          "localizations" : [
+            {
+              "description" : "StudyFlows Complete yearly",
+              "displayName" : "Complete Yearly",
+              "locale" : "en_US"
+            }
+          ],
+          "productID" : "com.studyflows.app.complete.yearly",
+          "recurringSubscriptionPeriod" : "P1Y",
+          "referenceName" : "Complete Yearly",
+          "subscriptionGroupID" : "studyflows_plans",
+          "type" : "RecurringSubscription"
+        }
+      ]
+    }
+  ],
+  "version" : {
+    "major" : 3,
+    "minor" : 0
+  }
+}
