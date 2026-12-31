@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from contextvars import ContextVar
 from datetime import datetime, timedelta, timezone
 from uuid import UUID
 
@@ -26,6 +27,8 @@ from app.services.storekit import (
 )
 
 PLAN_RANK = {"free": 0, "calendar": 1, "complete": 2}
+
+_ai_reservation_id: ContextVar[UUID | None] = ContextVar("ai_reservation_id", default=None)
 
 PLAN_FEATURES: dict[str, dict[str, bool]] = {
     "free": {
@@ -303,39 +306,35 @@ def require_ai_budget(db: Session, user: User, endpoint: str) -> None:
             status_code=status.HTTP_402_PAYMENT_REQUIRED,
             detail="AI usage limit reached for the current plan",
         )
-    db.add(
-        UsageLedger(
-            user_id=user.id,
-            kind="ai_request",
-            units=1,
-            endpoint=endpoint,
-            plan=plan,
-            metadata_json={"reserved": True},
-        )
+    row = UsageLedger(
+        user_id=user.id,
+        kind="ai_request",
+        units=1,
+        endpoint=endpoint,
+        plan=plan,
+        metadata_json={"reserved": True},
     )
+    db.add(row)
     db.commit()
+    db.refresh(row)
+    _ai_reservation_id.set(row.id)
 
 
 def refund_ai_reservation(db: Session, user: User, endpoint: str) -> None:
-    start = utcnow().replace(hour=0, minute=0, second=0, microsecond=0)
-    row = (
-        db.execute(
-            select(UsageLedger)
-            .where(
-                UsageLedger.user_id == user.id,
-                UsageLedger.kind == "ai_request",
-                UsageLedger.endpoint == endpoint,
-                UsageLedger.created_at >= start,
-            )
-            .order_by(UsageLedger.created_at.desc())
-        )
-        .scalars()
-        .first()
-    )
-    if row is None:
+    reservation_id = _ai_reservation_id.get()
+    if reservation_id is None:
+        return
+    row = db.get(UsageLedger, reservation_id)
+    if (
+        row is None
+        or row.user_id != user.id
+        or row.kind != "ai_request"
+        or row.endpoint != endpoint
+    ):
         return
     db.delete(row)
     db.commit()
+    _ai_reservation_id.set(None)
 
 
 def record_ai_usage_ledger(

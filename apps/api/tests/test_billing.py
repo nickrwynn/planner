@@ -202,6 +202,37 @@ def test_ai_usage_ledger_records_successful_complete(client, db_session, monkeyp
         assert after == before
 
 
+def test_refund_ai_reservation_only_removes_own_row(client, db_session):
+    from app.services.billing import refund_ai_reservation, require_ai_budget
+
+    client.get("/billing/entitlements")
+    user = db_session.execute(select(User).order_by(User.created_at.asc())).scalars().first()
+    require_ai_budget(db_session, user, "/ai/ask")
+    own_id = db_session.execute(
+        select(UsageLedger.id).where(UsageLedger.user_id == user.id, UsageLedger.endpoint == "/ai/ask")
+    ).scalars().first()
+    other = UsageLedger(
+        user_id=user.id,
+        kind="ai_request",
+        units=1,
+        endpoint="/ai/ask",
+        plan="complete",
+        metadata_json={"reserved": True},
+    )
+    db_session.add(other)
+    db_session.commit()
+    db_session.refresh(other)
+
+    refund_ai_reservation(db_session, user, "/ai/ask")
+    remaining = set(
+        db_session.execute(
+            select(UsageLedger.id).where(UsageLedger.user_id == user.id, UsageLedger.endpoint == "/ai/ask")
+        ).scalars().all()
+    )
+    assert own_id not in remaining
+    assert other.id in remaining
+
+
 def test_billing_requires_auth_in_bearer_mode(client, monkeypatch):
     monkeypatch.setenv("AUTH_MODE", "bearer")
     monkeypatch.setenv("AUTH_JWT_SECRET", "test-secret-012345678901234567890123")
