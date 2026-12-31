@@ -44,7 +44,7 @@ Access tokens live for 720 hours in `localStorage`. Logout only clears the brows
 - `apps/api/app/models/refresh_session.py` (new)
 - `apps/api/app/db/base.py`
 - `apps/api/app/api/routes/auth.py`
-- `apps/api/alembic/versions/0031_refresh_sessions.py` (new)
+- `apps/api/alembic/versions/0032_refresh_sessions.py` (new)
 - `apps/api/tests/test_auth_session_lifecycle.py` (new)
 - `apps/api/tests/test_contain_compose.py` (TTL default assertion only)
 - `apps/api/tests/test_sec_browser_native.py` (keep the no-shared-env-token assertions; point the session-token check at in-memory `getStoredAccessToken`)
@@ -84,7 +84,7 @@ logout -> revoke presented refresh, clear cookie
 
 ## 5. Rollback
 
-Revert the package commit and downgrade Alembic revision `0031`. Restore the 720-hour TTL default if needed.
+Revert the package commit and downgrade Alembic revision `0032`. Restore the 720-hour TTL default if needed.
 
 ## 6. Follow-on
 
