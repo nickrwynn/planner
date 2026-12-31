@@ -263,6 +263,135 @@ def test_recurrence_exceptions_keep_separate_ids(client):
     assert "Moved lab B" in titles
 
 
+def test_cancelled_series_removes_expanded_occurrences(client):
+    feed = (
+        "BEGIN:VCALENDAR\n"
+        "BEGIN:VEVENT\n"
+        "UID:series-cancel\n"
+        "SUMMARY:Weekly lab\n"
+        "DTSTART:20260408T150000Z\n"
+        "DTEND:20260408T160000Z\n"
+        "RRULE:FREQ=WEEKLY;COUNT=3\n"
+        "END:VEVENT\n"
+        "END:VCALENDAR\n"
+    )
+    assert client.post("/integrations/calendar/ics", json={"ics_text": feed, "source": "canvas_ical"}).status_code == 200
+    assert len([b for b in client.get("/calendar/blocks").json() if b["title"] == "Weekly lab"]) == 3
+    cancelled = (
+        "BEGIN:VCALENDAR\n"
+        "BEGIN:VEVENT\n"
+        "UID:series-cancel\n"
+        "STATUS:CANCELLED\n"
+        "END:VEVENT\n"
+        "END:VCALENDAR\n"
+    )
+    assert client.post("/integrations/calendar/ics", json={"ics_text": cancelled, "source": "canvas_ical"}).status_code == 200
+    assert not any(b["title"] == "Weekly lab" for b in client.get("/calendar/blocks").json())
+
+
+def test_exdate_reimport_removes_prior_occurrence(client):
+    feed = (
+        "BEGIN:VCALENDAR\n"
+        "BEGIN:VEVENT\n"
+        "UID:series-exdate\n"
+        "SUMMARY:Weekly seminar\n"
+        "DTSTART:20260408T150000Z\n"
+        "DTEND:20260408T160000Z\n"
+        "RRULE:FREQ=WEEKLY;COUNT=2\n"
+        "END:VEVENT\n"
+        "END:VCALENDAR\n"
+    )
+    assert client.post("/integrations/calendar/ics", json={"ics_text": feed, "source": "canvas_ical"}).status_code == 200
+    assert len([b for b in client.get("/calendar/blocks").json() if b["title"] == "Weekly seminar"]) == 2
+    excluded = feed.replace("RRULE:FREQ=WEEKLY;COUNT=2\n", "RRULE:FREQ=WEEKLY;COUNT=2\nEXDATE:20260415T150000Z\n")
+    assert client.post("/integrations/calendar/ics", json={"ics_text": excluded, "source": "canvas_ical"}).status_code == 200
+    blocks = [b for b in client.get("/calendar/blocks").json() if b["title"] == "Weekly seminar"]
+    assert len(blocks) == 1
+    assert blocks[0]["start_at"].startswith("2026-04-08")
+
+
+def test_timed_event_without_end_keeps_start_due(client):
+    feed = (
+        "BEGIN:VCALENDAR\n"
+        "BEGIN:VEVENT\n"
+        "UID:timed-due\n"
+        "SUMMARY:Homework 8\n"
+        "DTSTART:20260408T170000Z\n"
+        "END:VEVENT\n"
+        "END:VCALENDAR\n"
+    )
+    assert client.post("/integrations/calendar/ics", json={"ics_text": feed, "source": "canvas_ical"}).status_code == 200
+    task = next(t for t in client.get("/tasks").json() if t["title"] == "Homework 8")
+    assert task["due_at"].startswith("2026-04-08T17:00:00")
+
+
+def test_canvas_date_only_feed_keeps_precise_due(client, db_session):
+    from datetime import datetime, timezone
+    from app.models.task import Task
+    from app.models.user import User as UserModel
+
+    client.get("/tasks")
+    user = db_session.query(UserModel).first()
+    due = datetime(2026, 4, 10, 17, 0, tzinfo=timezone.utc)
+    db_session.add(
+        Task(
+            user_id=user.id,
+            title="Canvas homework",
+            due_at=due,
+            source_type="canvas",
+            source_ref="4455",
+            task_type="assignment",
+        )
+    )
+    db_session.commit()
+    feed = (
+        "BEGIN:VCALENDAR\n"
+        "BEGIN:VEVENT\n"
+        "UID:event-assignment-4455\n"
+        "SUMMARY:Canvas homework\n"
+        "DTSTART;VALUE=DATE:20260410\n"
+        "END:VEVENT\n"
+        "END:VCALENDAR\n"
+    )
+    assert client.post("/integrations/calendar/ics", json={"ics_text": feed, "source": "canvas_ical"}).status_code == 200
+    task = next(t for t in client.get("/tasks").json() if t["title"] == "Canvas homework")
+    assert task["due_at"].startswith("2026-04-10T17:00:00")
+
+
+def test_old_monthly_series_includes_current_horizon(client):
+    feed = (
+        "BEGIN:VCALENDAR\n"
+        "BEGIN:VEVENT\n"
+        "UID:old-monthly\n"
+        "SUMMARY:Old monthly lab\n"
+        "DTSTART:20220108T150000Z\n"
+        "DTEND:20220108T160000Z\n"
+        "RRULE:FREQ=MONTHLY\n"
+        "END:VEVENT\n"
+        "END:VCALENDAR\n"
+    )
+    assert client.post("/integrations/calendar/ics", json={"ics_text": feed, "source": "canvas_ical"}).status_code == 200
+    blocks = [b for b in client.get("/calendar/blocks").json() if b["title"] == "Old monthly lab"]
+    assert any(b["start_at"] >= "2026-12-01" for b in blocks)
+
+
+def test_expired_recurrence_does_not_import_base_event(client):
+    feed = (
+        "BEGIN:VCALENDAR\n"
+        "BEGIN:VEVENT\n"
+        "UID:expired-series\n"
+        "SUMMARY:Expired lab\n"
+        "DTSTART:20260408T150000Z\n"
+        "DTEND:20260408T160000Z\n"
+        "RRULE:FREQ=WEEKLY;UNTIL=20260401T000000Z\n"
+        "END:VEVENT\n"
+        "END:VCALENDAR\n"
+    )
+    assert client.post("/integrations/calendar/ics", json={"ics_text": feed, "source": "canvas_ical"}).status_code == 200
+    assert not any(b["title"] == "Expired lab" for b in client.get("/calendar/blocks").json())
+    assert not any(t["title"] == "Expired lab" for t in client.get("/tasks").json())
+
+
 def test_grade_forecast_requires_actual_scores(client):
     missing = client.post("/courses/grade-forecast", json={"scores": []}).json()
     assert missing["available"] is False

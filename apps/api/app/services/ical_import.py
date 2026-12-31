@@ -61,13 +61,13 @@ def _parse_ics_datetime(value: str, params: dict[str, str], default_tz: str, *, 
 
 def _parse_duration(value: str) -> timedelta | None:
     match = re.fullmatch(
-        r"P(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?)?",
+        r"P(?:(\d+)W)?(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?)?",
         (value or "").strip().upper(),
     )
     if not match:
         return None
-    days, hours, minutes, seconds = (int(part or 0) for part in match.groups())
-    delta = timedelta(days=days, hours=hours, minutes=minutes, seconds=seconds)
+    weeks, days, hours, minutes, seconds = (int(part or 0) for part in match.groups())
+    delta = timedelta(weeks=weeks, days=days, hours=hours, minutes=minutes, seconds=seconds)
     return delta if delta.total_seconds() > 0 else None
 
 
@@ -93,9 +93,12 @@ def parse_ics(text: str, *, default_tz: str = "UTC") -> list[dict]:
             current = {}
             continue
         if line == "END:VEVENT":
-            if current and current.get("uid") and current.get("title"):
+            cancelled = str(current.get("status") or "") == "CANCELLED" if current else False
+            if current and current.get("uid") and (current.get("title") or cancelled):
                 if current.get("start_at") and not current.get("end_at") and current.get("duration"):
                     current["end_at"] = current["start_at"] + current["duration"]
+                elif current.get("all_day") and current.get("start_at") and not current.get("end_at"):
+                    current["end_at"] = current["start_at"] + timedelta(days=1)
                 events.append(current)
             current = None
             continue
@@ -154,6 +157,55 @@ def _rrule_parts(rule: str | None) -> dict[str, str]:
     return parts
 
 
+_WEEKDAYS = {"MO": 0, "TU": 1, "WE": 2, "TH": 3, "FR": 4, "SA": 5, "SU": 6}
+
+
+def _month_starts(local: datetime, year: int, month: int, parts: dict[str, str]) -> list[datetime]:
+    byday = parts.get("BYDAY")
+    bymonthday = parts.get("BYMONTHDAY")
+    if bymonthday and bymonthday.lstrip("-").isdigit():
+        day = int(bymonthday)
+        try:
+            if day < 0:
+                if month == 12:
+                    last = local.replace(year=year + 1, month=1, day=1) - timedelta(days=1)
+                else:
+                    last = local.replace(year=year, month=month + 1, day=1) - timedelta(days=1)
+                return [last.replace(day=last.day + day + 1)]
+            return [local.replace(year=year, month=month, day=day)]
+        except ValueError:
+            return []
+    if byday:
+        matches = []
+        cursor = local.replace(year=year, month=month, day=1)
+        while cursor.month == month:
+            matches.append(cursor)
+            cursor += timedelta(days=1)
+        chosen = []
+        for token in byday.split(","):
+            token = token.strip()
+            weekday = _WEEKDAYS.get(token[-2:])
+            if weekday is None:
+                continue
+            days = [item for item in matches if item.weekday() == weekday]
+            prefix = token[:-2]
+            if prefix and prefix.lstrip("-").isdigit():
+                index = int(prefix)
+                if index < 0:
+                    index = len(days) + index
+                else:
+                    index -= 1
+                if 0 <= index < len(days):
+                    chosen.append(days[index])
+            else:
+                chosen.extend(days)
+        return chosen
+    try:
+        return [local.replace(year=year, month=month)]
+    except ValueError:
+        return []
+
+
 def _expand_monthly(event: dict, tz_name: str, horizon_end: datetime) -> list[dict]:
     start = event["start_at"]
     end = event["end_at"]
@@ -169,15 +221,13 @@ def _expand_monthly(event: dict, tz_name: str, horizon_end: datetime) -> list[di
     out = []
     year, month = local.year, local.month
     emitted = 0
-    for _ in range(36):
-        try:
-            occ_local = local.replace(year=year, month=month)
-        except ValueError:
-            occ_local = None
-        if occ_local is not None:
+    for _ in range(240):
+        for occ_local in _month_starts(local, year, month, parts):
             occ_start = occ_local.astimezone(timezone.utc)
+            if occ_start < start:
+                continue
             if occ_start >= horizon_end or (until is not None and occ_start > until):
-                break
+                return out
             item = dict(event)
             item["start_at"] = occ_start
             item["end_at"] = occ_start + duration
@@ -185,12 +235,15 @@ def _expand_monthly(event: dict, tz_name: str, horizon_end: datetime) -> list[di
             out.append(item)
             emitted += 1
             if count is not None and emitted >= count:
-                break
+                return out
         month += interval
         while month > 12:
             month -= 12
             year += 1
-    return out or [event]
+        probe = local.replace(year=year, month=month, day=1)
+        if probe.astimezone(timezone.utc) >= horizon_end:
+            break
+    return out
 
 
 def _expand_yearly(event: dict, tz_name: str) -> list[dict]:
@@ -218,7 +271,7 @@ def _expand_yearly(event: dict, tz_name: str) -> list[dict]:
         item["end_at"] = occ_start + duration
         item["occurrence_id"] = f"{event['uid']}:{occ_start.isoformat()}"
         out.append(item)
-    return out or [event]
+    return out
 
 
 def _expand_event(event: dict, default_tz: str) -> list[dict]:
@@ -254,11 +307,18 @@ def _expand_event(event: dict, default_tz: str) -> list[dict]:
                 item["occurrence_id"] = f"{event['uid']}:{occ.start.isoformat()}"
                 expanded.append(item)
     except (ValueError, OverflowError):
-        return [event]
+        return []
     excluded = {ensure for ensure in (event.get("exdates") or []) if ensure}
+    until = None
+    until_raw = _rrule_parts(rule).get("UNTIL")
+    if until_raw:
+        until = _parse_ics_datetime(until_raw, {}, "UTC")
     kept = []
-    for item in expanded or [event]:
-        if any(ex and item.get("start_at") and abs((item["start_at"] - ex).total_seconds()) < 60 for ex in excluded):
+    for item in expanded:
+        start_at = item.get("start_at")
+        if until is not None and start_at and start_at > until:
+            continue
+        if any(ex and start_at and abs((start_at - ex).total_seconds()) < 60 for ex in excluded):
             continue
         kept.append(item)
     return kept
@@ -289,6 +349,8 @@ def _date_only_due(event: dict, default_tz: str) -> datetime | None:
     start = event.get("start_at")
     if not start:
         return None
+    if not event.get("all_day"):
+        return start
     tz = _tz(event.get("tzid"), default_tz)
     local = start.astimezone(tz)
     due_local = local.replace(hour=23, minute=59, second=0, microsecond=0)
@@ -311,6 +373,29 @@ def _canvas_assignment_match(db: Session, *, user: User, uid: str) -> Task | Non
     return None
 
 
+def _delete_source_rows(db: Session, *, user: User, source: str, uid: str, prefix: bool = False) -> bool:
+    removed = False
+    task_query = select(Task).where(Task.user_id == user.id, Task.source_type == source)
+    block_query = select(CalendarBlock).where(
+        CalendarBlock.user_id == user.id, CalendarBlock.external_calendar_id == source
+    )
+    if prefix:
+        task_query = task_query.where((Task.source_ref == uid) | Task.source_ref.startswith(f"{uid}:"))
+        block_query = block_query.where(
+            (CalendarBlock.external_event_id == uid) | CalendarBlock.external_event_id.startswith(f"{uid}:")
+        )
+    else:
+        task_query = task_query.where(Task.source_ref == uid)
+        block_query = block_query.where(CalendarBlock.external_event_id == uid)
+    for task in list(db.execute(task_query).scalars()):
+        db.delete(task)
+        removed = True
+    for block in list(db.execute(block_query).scalars()):
+        db.delete(block)
+        removed = True
+    return removed
+
+
 def import_ics_for_user(db: Session, *, user: User, ics_text: str, source: str = "ics") -> dict:
     state = get_or_create_state(db, user=user)
     source = (source or "ics")[:40]
@@ -329,25 +414,10 @@ def import_ics_for_user(db: Session, *, user: User, ics_text: str, source: str =
     for raw in parsed:
         if str(raw.get("status") or "") == "CANCELLED":
             cancel_uid = str(raw.get("uid") or "")[:200]
+            series_cancel = not raw.get("recurrence_id")
             if raw.get("recurrence_id"):
                 cancel_uid = f"{raw['uid']}:{raw['recurrence_id'].isoformat()}"[:200]
-            removed = False
-            for task in list(
-                db.execute(select(Task).where(Task.user_id == user.id, Task.source_type == source, Task.source_ref == cancel_uid)).scalars()
-            ):
-                db.delete(task)
-                removed = True
-            for block in list(
-                db.execute(
-                    select(CalendarBlock).where(
-                        CalendarBlock.user_id == user.id,
-                        CalendarBlock.external_calendar_id == source,
-                        CalendarBlock.external_event_id == cancel_uid,
-                    )
-                ).scalars()
-            ):
-                db.delete(block)
-                removed = True
+            removed = _delete_source_rows(db, user=user, source=source, uid=cancel_uid, prefix=series_cancel)
             if removed:
                 updated += 1
             else:
@@ -380,16 +450,27 @@ def import_ics_for_user(db: Session, *, user: User, ics_text: str, source: str =
             end = event.get("end_at")
             as_task = _assignment_like(event) or not (start and end and end > start)
             due = _date_only_due(event, tz_name) if event.get("all_day") or not end else (event.get("due_at") or start)
+            if as_task and existing_block:
+                db.delete(existing_block)
+                existing_block = None
+            if not as_task and existing_task:
+                db.delete(existing_task)
+                existing_task = None
             if existing_task or canvas_task:
                 task = canvas_task or existing_task
                 task.title = event["title"][:300]
-                task.due_at = due
+                date_only = bool(event.get("all_day") and not event.get("due_at"))
+                if not (canvas_task and date_only and task.due_at):
+                    task.due_at = due
                 db.add(task)
                 if canvas_task and existing_task and existing_task.id != canvas_task.id:
                     db.delete(existing_task)
                 updated += 1
                 continue
             if existing_block:
+                if start and end and end <= start:
+                    skipped += 1
+                    continue
                 existing_block.title = event["title"][:300]
                 if start:
                     existing_block.start_at = start
@@ -432,6 +513,35 @@ def import_ics_for_user(db: Session, *, user: User, ics_text: str, source: str =
                         created_tasks += 1
             except Exception:
                 skipped += 1
+        series_uid = str(raw.get("uid") or "")
+        if series_uid and raw.get("rrule"):
+            stale_tasks = list(
+                db.execute(
+                    select(Task).where(
+                        Task.user_id == user.id,
+                        Task.source_type == source,
+                        (Task.source_ref == series_uid) | Task.source_ref.startswith(f"{series_uid}:"),
+                    )
+                ).scalars()
+            )
+            stale_blocks = list(
+                db.execute(
+                    select(CalendarBlock).where(
+                        CalendarBlock.user_id == user.id,
+                        CalendarBlock.external_calendar_id == source,
+                        (CalendarBlock.external_event_id == series_uid)
+                        | CalendarBlock.external_event_id.startswith(f"{series_uid}:"),
+                    )
+                ).scalars()
+            )
+            for task in stale_tasks:
+                if task.source_ref not in seen:
+                    db.delete(task)
+                    updated += 1
+            for block in stale_blocks:
+                if block.external_event_id not in seen:
+                    db.delete(block)
+                    updated += 1
     if created_tasks or created_blocks or updated:
         bump_version(db, user=user, reason="ics_import", commit=False)
     db.commit()
