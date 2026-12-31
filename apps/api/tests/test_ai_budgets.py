@@ -369,3 +369,77 @@ def test_artifact_ledger_error_discards_artifact_and_closes_reservation(client, 
     assert all(row.status != "reserved" for row in rows)
     usage = client.get("/ai/usage", headers=headers).json()
     assert usage["daily_tokens"] == 5
+
+
+def test_pre_provider_summary_failure_releases_token_hold(client, db_session, monkeypatch):
+    user = _mk_user(db_session, "pre-provider-summary@test.dev")
+    headers = {"X-User-Id": str(user.id)}
+    monkeypatch.setattr("app.api.routes.ai.is_llm_configured", lambda: True)
+
+    def _generate(db, **kwargs):
+        raise ValueError("No indexed text found for this resource. Highlight text or reindex the PDF.")
+
+    monkeypatch.setattr("app.api.routes.ai.generate_summary", _generate)
+    course = client.post("/courses", json={"name": "Empty Course"}, headers=headers).json()
+    resource = client.post(
+        "/resources",
+        json={"title": "Empty notes", "course_id": course["id"], "resource_type": "note"},
+        headers=headers,
+    ).json()
+    res = client.post(
+        "/ai/summaries",
+        json={"resource_ids": [resource["id"]], "title": "No text"},
+        headers=headers,
+    )
+    assert res.status_code == 422
+    usage = client.get("/ai/usage", headers=headers).json()
+    assert usage["daily_tokens"] == 0
+    from app.models.ai_usage_log import AIUsageLog
+
+    rows = db_session.query(AIUsageLog).filter(AIUsageLog.user_id == user.id).all()
+    assert rows
+    assert all(row.status != "reserved" for row in rows)
+    assert all((row.total_tokens or 0) == 0 for row in rows)
+
+
+def test_pre_provider_handwriting_failure_releases_token_hold(client, db_session, monkeypatch):
+    user = _mk_user(db_session, "pre-provider-handwriting@test.dev")
+    headers = {"X-User-Id": str(user.id)}
+    monkeypatch.setattr("app.api.routes.ai.is_llm_configured", lambda: True)
+
+    def _boom(**kwargs):
+        raise RuntimeError("invalid handwriting image")
+
+    monkeypatch.setattr("app.api.routes.ai.recognize_handwriting", _boom)
+    res = client.post(
+        "/ai/handwriting",
+        json={"image_base64": "not-valid-image", "mode": "text"},
+        headers=headers,
+    )
+    assert res.status_code == 502
+    usage = client.get("/ai/usage", headers=headers).json()
+    assert usage["daily_tokens"] == 0
+
+
+def test_provider_failure_without_usage_keeps_token_hold(client, db_session, monkeypatch):
+    user = _mk_user(db_session, "provider-no-usage@test.dev")
+    headers = {"X-User-Id": str(user.id)}
+    monkeypatch.setattr("app.api.routes.ai.is_llm_configured", lambda: True)
+
+    def _boom(**kwargs):
+        from app.ai.context import get_ai_context
+
+        ctx = get_ai_context()
+        if ctx is not None:
+            ctx.provider_called = True
+        raise RuntimeError("provider failed before usage")
+
+    monkeypatch.setattr("app.api.routes.ai.chat_completion", _boom)
+    res = client.post(
+        "/ai/ask",
+        json={"message": "provider fail", "allow_general_knowledge": True},
+        headers=headers,
+    )
+    assert res.status_code == 200
+    usage = client.get("/ai/usage", headers=headers).json()
+    assert usage["daily_tokens"] == get_settings().ai_max_tokens_per_request

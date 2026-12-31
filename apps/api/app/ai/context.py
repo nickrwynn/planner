@@ -17,6 +17,7 @@ class AIRequestContext:
     capability: str = "tutoring"
     untrusted_upload: bool = False
     last_llm: object | None = None
+    provider_called: bool = False
 
 
 _CTX: ContextVar[AIRequestContext | None] = ContextVar("studyflows_ai_request", default=None)

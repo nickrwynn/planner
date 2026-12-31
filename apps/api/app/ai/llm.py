@@ -98,9 +98,16 @@ def _current_user_id() -> UUID | str | None:
     return None
 
 
+def _mark_provider_called() -> None:
+    ctx = get_ai_context()
+    if ctx is not None:
+        ctx.provider_called = True
+
+
 def _run_cursor_prompt(message, *, api_key: str, model: str | None = None):
     from cursor_sdk import Agent
 
+    _mark_provider_called()
     settings = get_settings()
     timeout = max(1, int(settings.ai_request_timeout_seconds))
     options = build_cursor_agent_options(
