@@ -65,8 +65,10 @@ External beta only after Gate 0C. Isolated feature work with synthetic data may 
 - User can sign in, recover from invalid session, and use existing study/calendar features
 - No raw `Invalid bearer token` on dashboard
 - Database **and** file restore has been drilled, not merely backup creation
-- Canvas cookie/QR authorization is resolved with TAMU; until then those methods stay as-is, unexpanded, and Gate 0C remains blocked
-- `mystudyflow.app` is unblocked and validated, or TestFlight remains on sslip.io with the origin guard in place
+- Current Canvas cookie/QR methods may stay as-is for private-owner testing while TAMU authorization is unknown; they must not be expanded
+- TestFlight may remain on sslip.io with the origin guard until `mystudyflow.app` is unblocked and validated
+
+Gate 0C still requires a TAMU/institutional answer on Canvas cookie/QR authorization, and a validated production origin before leaving sslip.io. Current private-owner testing may continue with those Canvas methods as-is.
 
 Later betas follow spec §73 as hypotheses (10/30/100 users), not commitments.
 
