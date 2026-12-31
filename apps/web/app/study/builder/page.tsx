@@ -38,32 +38,70 @@ function withMethodIds(detail: Detail): Detail {
   };
 }
 
+type LegacyStep = { action?: string; gate?: boolean; on_fail?: string };
+type CourseRow = { id: string };
+type StudyFlowRow = { active_run?: { progress_json?: { flow_template?: { steps?: LegacyStep[] } } | null } | null };
+
+const DEFAULT_LEGACY_ACTIONS = ["comment", "sample_problem", "summarize", "flashcards", "hide_recall_summarize", "quiz"];
+
+function legacyFingerprint(steps: LegacyStep[]): string {
+  return JSON.stringify(steps.map((step) => [step.action || "", Boolean(step.gate), step.on_fail || ""]));
+}
+
+function isDefaultLegacyTemplate(steps: LegacyStep[]): boolean {
+  const defaults: LegacyStep[] = DEFAULT_LEGACY_ACTIONS.map((action, idx) => ({
+    action,
+    gate: idx === DEFAULT_LEGACY_ACTIONS.length - 1,
+    on_fail: idx === DEFAULT_LEGACY_ACTIONS.length - 1 ? "restart_sequence" : undefined,
+  }));
+  return legacyFingerprint(steps) === legacyFingerprint(defaults);
+}
+
+async function importLegacySteps(markerKey: string, name: string, steps: LegacyStep[]): Promise<void> {
+  const fingerprint = legacyFingerprint(steps);
+  const previous = localStorage.getItem(markerKey);
+  if (previous === fingerprint || previous === `pending:${fingerprint}`) return;
+  localStorage.setItem(markerKey, `pending:${fingerprint}`);
+  try {
+    await apiPost("/study-templates/import-legacy", { name, steps });
+    localStorage.setItem(markerKey, fingerprint);
+  } catch {
+    if (localStorage.getItem(markerKey) === `pending:${fingerprint}`) localStorage.removeItem(markerKey);
+  }
+}
+
 async function importStoredLegacyTemplates(): Promise<void> {
   if (typeof window === "undefined") return;
   const keys: string[] = [];
   for (let i = 0; i < localStorage.length; i += 1) {
     const key = localStorage.key(i);
-    if (key?.startsWith("studyflow_template:")) keys.push(key);
+    if (key?.startsWith("studyflow_template:") && !key.endsWith(":imported")) keys.push(key);
   }
   for (const key of keys) {
-    const importedKey = `${key}:imported`;
-    if (localStorage.getItem(importedKey)) continue;
     try {
-      const parsed = JSON.parse(localStorage.getItem(key) || "") as { steps?: { action?: string; gate?: boolean; on_fail?: string }[] };
+      const parsed = JSON.parse(localStorage.getItem(key) || "") as { steps?: LegacyStep[] };
       const steps = (parsed.steps || []).filter((step) => step?.action);
-      if (!steps.length) {
-        localStorage.setItem(importedKey, "empty");
-        continue;
-      }
+      if (!steps.length || isDefaultLegacyTemplate(steps)) continue;
       const courseId = key.slice("studyflow_template:".length);
-      const saved = await apiPost<{ id: string }>("/study-templates/import-legacy", {
-        name: `Imported ${courseId.slice(0, 8)}`,
-        steps,
-      });
-      localStorage.setItem(importedKey, saved.id);
+      await importLegacySteps(`${key}:imported`, `Imported ${courseId.slice(0, 8)}`, steps);
     } catch {
       // Leave the stored template in place so a later visit can retry the import.
     }
+  }
+  try {
+    const courses = await apiGet<CourseRow[]>("/courses");
+    for (const course of courses) {
+      try {
+        const flow = await apiGet<StudyFlowRow>(`/study-flows/by-course/${course.id}`);
+        const steps = (flow.active_run?.progress_json?.flow_template?.steps || []).filter((step) => step?.action);
+        if (!steps.length || isDefaultLegacyTemplate(steps)) continue;
+        await importLegacySteps(`studyflow_progress:${course.id}:imported`, `Imported progress ${course.id.slice(0, 8)}`, steps);
+      } catch {
+        // A missing course flow should not block the other imports.
+      }
+    }
+  } catch {
+    // Course listing can fail independently of localStorage import.
   }
 }
 

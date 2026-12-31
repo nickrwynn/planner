@@ -32,6 +32,10 @@ def test_skip_stage_is_not_completed(client):
     assert skipped.status_code == 200
     assert skipped.json()["stage_states"]["orientation"] == "skipped"
     assert skipped.json()["stage_states"]["orientation"] != "completed"
+    second = client.post(f"/study-executions/{run_id}/skip-stage", json={"stage_key": "acquisition"})
+    assert second.status_code == 200
+    assert second.json()["stage_states"]["orientation"] == "skipped"
+    assert second.json()["stage_states"]["acquisition"] == "skipped"
 
 
 def test_default_gate_failure_is_targeted_remediation(client):

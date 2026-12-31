@@ -504,7 +504,11 @@ def start_execution(
 
 
 def skip_stage(db: Session, *, user: User, execution_id: UUID, stage_key: str) -> StudyFlowExecution:
-    run = db.get(StudyFlowExecution, execution_id)
+    run = (
+        db.execute(select(StudyFlowExecution).where(StudyFlowExecution.id == execution_id).with_for_update())
+        .scalars()
+        .first()
+    )
     if not run or run.user_id != user.id:
         raise ValueError("Execution not found")
     allowed = {key for key, _ in STAGES}
