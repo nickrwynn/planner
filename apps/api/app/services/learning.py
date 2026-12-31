@@ -137,21 +137,33 @@ def rebuild_state(db: Session, *, user: User, concept_id: UUID) -> LearnerState:
     ).scalar_one_or_none()
     if not state:
         state = LearnerState(user_id=user.id, concept_id=concept_id, stability_hours=24.0)
+    # Replay from the baseline so rebuilds stay a function of event history.
+    stability = 24.0
     last_success = None
     successes = 0
     failures = 0
     for event in events:
-        if event.outcome in {"passed", "success", "completed_independent"} or event.event_type == "assessment_passed":
+        outcome = str(event.outcome or "").lower()
+        etype = str(event.event_type or "")
+        if outcome in {"skipped", "abandoned", "incomplete"} or etype in {"activity_skipped", "activity_abandoned"}:
+            continue
+        success = outcome in {"passed", "success", "completed_independent"} or etype in {
+            "assessment_passed",
+            "concept_demonstrated",
+        }
+        failed = outcome == "failed" or etype == "assessment_failed"
+        if success:
             successes += 1
             last_success = event.occurred_at
-            state.stability_hours = next_stability(
-                state.stability_hours, success=True, knowledge_kind=node.knowledge_kind if node else None
+            stability = next_stability(
+                stability, success=True, knowledge_kind=node.knowledge_kind if node else None
             )
-        elif event.outcome == "failed" or event.event_type == "assessment_failed":
+        elif failed:
             failures += 1
-            state.stability_hours = next_stability(
-                state.stability_hours, success=False, knowledge_kind=node.knowledge_kind if node else None
+            stability = next_stability(
+                stability, success=False, knowledge_kind=node.knowledge_kind if node else None
             )
+    state.stability_hours = stability
     retention = retention_estimate(
         last_review_at=last_success,
         stability_hours=state.stability_hours,

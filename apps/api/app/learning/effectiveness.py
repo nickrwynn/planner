@@ -11,7 +11,11 @@ def method_effectiveness(observations: list[dict[str, Any]]) -> list[dict[str, A
     reports = []
     for method_id, rows in grouped.items():
         n = len(rows)
-        completed = [r for r in rows if r.get("outcome") not in {"skipped", "abandoned", "failed"}]
+        completed = [
+            r
+            for r in rows
+            if str(r.get("outcome") or "").lower() not in {"skipped", "abandoned", "failed", "incomplete"}
+        ]
         independent = [r for r in completed if r.get("independent")]
         deltas = []
         for r in completed:
