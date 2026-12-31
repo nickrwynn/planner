@@ -2,7 +2,7 @@
 
 **Package:** WP-P0-OPS-01 — Private infrastructure, reproducible deployment, canonical origin  
 **Branch:** `cursor/wp-p0-ops-01-9a0d`  
-**Base:** `main` at `d16d225`  
+**Base:** `main` at `a4c17f4`  
 **Live deploy:** not executed  
 **Production:** NO_GO
 
