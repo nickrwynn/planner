@@ -1,0 +1,14 @@
+# Production overlay. Use with:
+#   docker compose --env-file .env -f docker-compose.yml -f docker-compose.prod.yml up --build -d
+# Postgres and Redis stay on the Compose network and are not published on the host.
+services:
+  postgres:
+    ports: !reset []
+    command: ["postgres", "-c", "hba_file=/etc/postgresql/pg_hba.prod.conf"]
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./infra/postgres/pg_hba.conf:/etc/postgresql/pg_hba.conf:ro
+      - ./infra/postgres/pg_hba.prod.conf:/etc/postgresql/pg_hba.prod.conf:ro
+
+  redis:
+    ports: !reset []

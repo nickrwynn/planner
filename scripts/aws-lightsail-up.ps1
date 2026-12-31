@@ -1,5 +1,7 @@
-# Provision StudyFlows on AWS Lightsail + CloudFront HTTPS.
+# Provision StudyFlows on AWS Lightsail.
 # Requires: aws login (or credentials), OpenSSH client.
+# Does not rotate secrets on redeploy. Does not deploy unless the operator runs this script.
+# This repository change does not itself contact the live host.
 param(
   [string]$Region = "us-east-1",
   [string]$InstanceName = "studyflows",
@@ -38,9 +40,9 @@ function New-AppSecret([int]$Len = 40) {
   return $s.Substring(0, [Math]::Min($Len, 48))
 }
 
-$PgPassword = New-AppSecret 32
-$JwtSecret = New-AppSecret 48
 $az = "${Region}a"
+$userDataPath = Join-Path $Root "infra\aws\user-data.sh"
+if (-not (Test-Path $userDataPath)) { throw "Missing infra/aws/user-data.sh" }
 
 Write-Host "Creating / reusing Lightsail instance in $az..."
 $exists = $false
@@ -49,8 +51,8 @@ if ($LASTEXITCODE -eq 0) { $exists = $true }
 
 if (-not $exists) {
   # Pass user-data via file:// so PowerShell/aws do not split shell script lines.
-  $userDataPath = (Join-Path $Root "infra\aws\user-data.sh") -replace '\\', '/'
-  aws lightsail create-instances --instance-names $InstanceName --availability-zone $az --blueprint-id $BlueprintId --bundle-id $BundleId --user-data "file://$userDataPath"
+  $userDataUnix = $userDataPath -replace '\\', '/'
+  aws lightsail create-instances --instance-names $InstanceName --availability-zone $az --blueprint-id $BlueprintId --bundle-id $BundleId --user-data "file://$userDataUnix"
   Assert-LastExit "create-instances failed"
 }
 
@@ -83,8 +85,12 @@ aws lightsail attach-static-ip --static-ip-name $staticName --instance-name $Ins
 $ip = (aws lightsail get-static-ip --static-ip-name $staticName --output json | ConvertFrom-Json).staticIp.ipAddress
 Write-Host "Static IP: $ip"
 
+$origin = "https://$ip.sslip.io"
+Write-Host "Public origin: $origin"
+
 Write-Host "Downloading Lightsail SSH key..."
 $keyPath = Join-Path $env:TEMP "lightsail-studyflows.pem"
+$knownHostsPath = Join-Path $env:TEMP "lightsail-studyflows-known_hosts"
 $kp = aws lightsail download-default-key-pair --output json | ConvertFrom-Json
 $pem = $null
 if ($kp.privateKey) { $pem = $kp.privateKey }
@@ -100,8 +106,20 @@ icacls $keyPath /inheritance:r | Out-Null
 icacls $keyPath /grant:r "$($env:USERNAME):(R)" | Out-Null
 Write-Host "SSH key written to $keyPath"
 
+function Get-SshHostKeyMode {
+  if (Test-Path $knownHostsPath) { return "yes" }
+  return "accept-new"
+}
+
 function Invoke-Remote([string]$RemoteCmd) {
-  & ssh -i $keyPath -o StrictHostKeyChecking=no -o UserKnownHostsFile=NUL -o ConnectTimeout=20 "ubuntu@$ip" $RemoteCmd
+  $mode = Get-SshHostKeyMode
+  & ssh -i $keyPath -o "StrictHostKeyChecking=$mode" -o "UserKnownHostsFile=$knownHostsPath" -o ConnectTimeout=20 "ubuntu@$ip" $RemoteCmd
+  return $LASTEXITCODE
+}
+
+function Copy-Remote([string]$LocalPath, [string]$RemotePath) {
+  $mode = Get-SshHostKeyMode
+  & scp -i $keyPath -o "StrictHostKeyChecking=$mode" -o "UserKnownHostsFile=$knownHostsPath" $LocalPath "ubuntu@${ip}:$RemotePath"
   return $LASTEXITCODE
 }
 
@@ -117,80 +135,19 @@ if (-not $sshOk) { throw "SSH failed" }
 Write-Host "Waiting for Docker bootstrap (cloud-init)..."
 $dockerOk = $false
 for ($i = 1; $i -le 40; $i++) {
-  $probe = Join-Path $env:TEMP "sf-probe.sh"
-  Set-Content -Path $probe -Value "#!/bin/bash`nif test -f /opt/studyflows/.bootstrap-docker-ready; then echo OK; else echo WAIT; fi`n" -Encoding ascii
-  & scp -i $keyPath -o StrictHostKeyChecking=no -o UserKnownHostsFile=NUL $probe "ubuntu@${ip}:/tmp/sf-probe.sh" | Out-Null
-  $out = & ssh -i $keyPath -o StrictHostKeyChecking=no -o UserKnownHostsFile=NUL "ubuntu@$ip" "bash /tmp/sf-probe.sh"
+  $out = Invoke-Remote "if test -f /opt/studyflows/.bootstrap-docker-ready; then echo OK; else echo WAIT; fi"
   Write-Host "  docker bootstrap: $out"
   if ("$out" -match "OK") { $dockerOk = $true; break }
   Start-Sleep -Seconds 15
 }
 if (-not $dockerOk) {
   Write-Host "Docker marker missing - installing Docker via SSH fallback..."
-  $fallback = Join-Path $Root "infra\aws\user-data.sh"
-  & scp -i $keyPath -o StrictHostKeyChecking=no -o UserKnownHostsFile=NUL $fallback "ubuntu@${ip}:/tmp/user-data.sh"
-  Invoke-Remote "sudo bash /tmp/user-data.sh"
+  $code = Copy-Remote $userDataPath "/tmp/user-data.sh"
+  if ($code -ne 0) { throw "Failed to copy user-data.sh" }
+  $code = Invoke-Remote "sudo bash /tmp/user-data.sh"
+  if ($code -ne 0) { throw "Docker bootstrap fallback failed" }
 }
 
-$deployLocal = Join-Path $env:TEMP "studyflows-remote-deploy.sh"
-# Use a literal bash script; substitute secrets with simple replace after write.
-$bash = @'
-#!/bin/bash
-set -euo pipefail
-sudo mkdir -p /opt/studyflows
-sudo chown ubuntu:ubuntu /opt/studyflows
-if [ ! -d /opt/studyflows/.git ]; then
-  git clone --depth 1 --branch __REPO_REF__ __REPO_URL__ /opt/studyflows
-else
-  cd /opt/studyflows
-  git fetch origin __REPO_REF__
-  git checkout __REPO_REF__
-  git reset --hard origin/__REPO_REF__
-fi
-cd /opt/studyflows
-cat > .env <<ENVEOF
-POSTGRES_DB=planner
-POSTGRES_USER=planner
-POSTGRES_PASSWORD=__PG_PASSWORD__
-POSTGRES_PORT=5432
-REDIS_PORT=6379
-API_PORT=8000
-WEB_PORT=3000
-APP_RUNTIME_PROFILE=prod
-APP_ENV=production
-DATABASE_URL=postgresql+psycopg://planner:__PG_PASSWORD__@postgres:5432/planner
-REDIS_URL=redis://redis:6379/0
-PUBLIC_APP_ORIGIN=https://PLACEHOLDER_ORIGIN
-CORS_ORIGINS=https://PLACEHOLDER_ORIGIN
-STORAGE_ROOT=/data/uploads
-STORAGE_BACKEND=local
-AUTH_MODE=bearer
-AUTH_JWT_SECRET=__JWT_SECRET__
-AUTH_JWT_ALGORITHM=HS256
-API_AUTH_MODE=bearer
-NEXT_PUBLIC_API_AUTH_MODE=bearer
-NEXT_PUBLIC_API_BASE_URL=/backend
-API_INTERNAL_BASE_URL=http://api:8000
-TELEMETRY_ENABLED=true
-RATE_LIMIT_ENABLED=true
-CANVAS_DEFAULT_BASE_URL=https://canvas.tamu.edu
-CANVAS_OAUTH_REDIRECT_URI=https://PLACEHOLDER_ORIGIN/backend/integrations/canvas/oauth/callback
-CANVAS_OAUTH_SUCCESS_URL=https://PLACEHOLDER_ORIGIN/?canvas=connected
-CANVAS_OAUTH_FAILURE_URL=https://PLACEHOLDER_ORIGIN/?canvas=error
-GOOGLE_OAUTH_REDIRECT_URI=https://PLACEHOLDER_ORIGIN/backend/integrations/google/oauth/callback
-GOOGLE_OAUTH_SUCCESS_URL=https://PLACEHOLDER_ORIGIN/oauth/done
-GOOGLE_OAUTH_FAILURE_URL=https://PLACEHOLDER_ORIGIN/oauth/done
-CURSOR_MODEL=auto
-CURSOR_API_KEY=__CURSOR_API_KEY__
-ENVEOF
-sudo docker compose --env-file .env -f docker-compose.yml up --build -d postgres redis api worker web
-sleep 8
-sudo docker compose --env-file .env exec -T api alembic -c alembic.ini upgrade head
-sudo docker rm -f studyflows-edge >/dev/null 2>&1 || true
-sudo docker run -d --name studyflows-edge --restart unless-stopped --network host caddy:2 caddy reverse-proxy --from :80 --to 127.0.0.1:3000
-curl -fsS http://127.0.0.1:3000/backend/health || true
-echo DEPLOY_OK
-'@
 # Carry the key over from the local .env when it was not passed explicitly.
 if (-not $CursorApiKey) {
   $localEnv = Join-Path $Root ".env"
@@ -203,81 +160,32 @@ if (-not $CursorApiKey) {
   Write-Host "WARNING: no CURSOR_API_KEY - Ask and Study Lab will be disabled on the server."
 }
 
-$bash = $bash.Replace("__REPO_REF__", $RepoRef).Replace("__REPO_URL__", $RepoUrl).Replace("__PG_PASSWORD__", $PgPassword).Replace("__JWT_SECRET__", $JwtSecret).Replace("__CURSOR_API_KEY__", $CursorApiKey)
-[IO.File]::WriteAllText($deployLocal, $bash.Replace("`r`n", "`n"))
+$remoteEnvLocal = Join-Path $env:TEMP "studyflows-remote-init.env"
+$initPg = New-AppSecret 32
+$initJwt = New-AppSecret 48
+$remoteEnv = @"
+REPO_URL=$RepoUrl
+REPO_REF=$RepoRef
+PUBLIC_ORIGIN=$origin
+INIT_PG_PASSWORD=$initPg
+INIT_JWT_SECRET=$initJwt
+INIT_CURSOR_API_KEY=$CursorApiKey
+"@
+[IO.File]::WriteAllText($remoteEnvLocal, $remoteEnv.Replace("`r`n", "`n"))
+icacls $remoteEnvLocal /inheritance:r | Out-Null
+icacls $remoteEnvLocal /grant:r "$($env:USERNAME):(R)" | Out-Null
 
-Write-Host "Uploading and running remote deploy (docker build may take 10-20 min)..."
-& scp -i $keyPath -o StrictHostKeyChecking=no -o UserKnownHostsFile=NUL $deployLocal "ubuntu@${ip}:/tmp/studyflows-remote-deploy.sh"
-$code = Invoke-Remote "bash /tmp/studyflows-remote-deploy.sh"
+$deployLocal = Join-Path $Root "scripts\lightsail-remote-deploy.sh"
+if (-not (Test-Path $deployLocal)) { throw "Missing scripts/lightsail-remote-deploy.sh" }
+
+Write-Host "Uploading deploy files..."
+if ((Copy-Remote $deployLocal "/tmp/studyflows-remote-deploy.sh") -ne 0) { throw "Failed to copy deploy script" }
+if ((Copy-Remote $remoteEnvLocal "/tmp/studyflows-remote-init.env") -ne 0) { throw "Failed to copy init env" }
+Remove-Item $remoteEnvLocal -Force
+
+Write-Host "Running remote deploy (docker build may take 10-20 min)..."
+$code = Invoke-Remote "chmod 700 /tmp/studyflows-remote-deploy.sh /tmp/studyflows-remote-init.env && set -a && . /tmp/studyflows-remote-init.env && set +a && bash /tmp/studyflows-remote-deploy.sh; status=`$?; rm -f /tmp/studyflows-remote-init.env; exit `$status"
 if ($code -ne 0) { throw "Remote deploy failed" }
-
-Write-Host "Creating CloudFront distribution..."
-$ref = "studyflows-" + [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
-$distFile = Join-Path $env:TEMP "studyflows-cf.json"
-$distJson = @"
-{
-  "CallerReference": "$ref",
-  "Comment": "StudyFlows always-on",
-  "Enabled": true,
-  "Origins": {
-    "Quantity": 1,
-    "Items": [
-      {
-        "Id": "studyflows-lightsail",
-        "DomainName": "$ip",
-        "CustomOriginConfig": {
-          "HTTPPort": 80,
-          "HTTPSPort": 443,
-          "OriginProtocolPolicy": "http-only",
-          "OriginSslProtocols": { "Quantity": 1, "Items": ["TLSv1.2"] }
-        }
-      }
-    ]
-  },
-  "DefaultCacheBehavior": {
-    "TargetOriginId": "studyflows-lightsail",
-    "ViewerProtocolPolicy": "redirect-to-https",
-    "AllowedMethods": {
-      "Quantity": 7,
-      "Items": ["GET", "HEAD", "OPTIONS", "PUT", "POST", "PATCH", "DELETE"],
-      "CachedMethods": { "Quantity": 2, "Items": ["GET", "HEAD"] }
-    },
-    "Compress": true,
-    "ForwardedValues": {
-      "QueryString": true,
-      "Cookies": { "Forward": "all" },
-      "Headers": { "Quantity": 1, "Items": ["*"] }
-    },
-    "MinTTL": 0,
-    "DefaultTTL": 0,
-    "MaxTTL": 0,
-    "TrustedSigners": { "Enabled": false, "Quantity": 0 }
-  },
-  "PriceClass": "PriceClass_100",
-  "ViewerCertificate": { "CloudFrontDefaultCertificate": true }
-}
-"@
-[IO.File]::WriteAllText($distFile, $distJson)
-
-$cf = aws cloudfront create-distribution --distribution-config "file://$distFile" --output json | ConvertFrom-Json
-Assert-LastExit "CloudFront create failed"
-$cfDomain = $cf.Distribution.DomainName
-$cfId = $cf.Distribution.Id
-$origin = "https://$cfDomain"
-Write-Host "CloudFront: $origin"
-
-$patch = @"
-#!/bin/bash
-set -euo pipefail
-cd /opt/studyflows
-sed -i 's|https://PLACEHOLDER_ORIGIN|$origin|g' .env
-sudo docker compose --env-file .env -f docker-compose.yml up -d api web worker
-echo PATCH_OK $origin
-"@
-$patchLocal = Join-Path $env:TEMP "studyflows-patch-origin.sh"
-[IO.File]::WriteAllText($patchLocal, $patch.Replace("`r`n", "`n"))
-& scp -i $keyPath -o StrictHostKeyChecking=no -o UserKnownHostsFile=NUL $patchLocal "ubuntu@${ip}:/tmp/studyflows-patch.sh"
-Invoke-Remote "bash /tmp/studyflows-patch.sh" | Out-Null
 
 $outPath = Join-Path $Root "infra\aws\last-deploy.json"
 @{
@@ -285,14 +193,12 @@ $outPath = Join-Path $Root "infra\aws\last-deploy.json"
   region = $Region
   instance = $InstanceName
   staticIp = $ip
-  cloudfrontDomain = $cfDomain
-  cloudfrontId = $cfId
   publicAppOrigin = $origin
   capServerUrl = $origin
 } | ConvertTo-Json | Set-Content $outPath -Encoding utf8
 
 Write-Host ""
-Write-Host "=== StudyFlows is on AWS ==="
+Write-Host "=== StudyFlows deploy finished ==="
 Write-Host "CAP_SERVER_URL / app URL: $origin"
 Write-Host "Saved: $outPath"
-Write-Host "CloudFront may take 5-15 minutes to go fully live."
+Write-Host "Keep TestFlight on sslip.io until mystudyflow.app is unblocked and validated."
