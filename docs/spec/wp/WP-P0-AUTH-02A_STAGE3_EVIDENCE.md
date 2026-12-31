@@ -4,7 +4,7 @@
 **Plan:** [`WP-P0-AUTH-02A_STAGE1_PLAN.md`](WP-P0-AUTH-02A_STAGE1_PLAN.md)  
 **Candidate branch:** `cursor/wp-p0-auth-02a-254e`  
 **Plan base:** `5e4862a` (`WP-P0-AUTH-01`)  
-**Rebased onto:** `7acf8db` (`WP-P0-SEC-02`)  
+**Rebased onto:** `b8a0682` (`WP-P1-LP-02`)  
 **Evidence date:** 2026-12-31  
 **Do not treat unexecuted CI jobs as passed.**
 
@@ -38,8 +38,8 @@ Environment: Linux, Python 3.12.3, Node v24.24.0. No production credentials. Doc
 
 | Command | Result |
 | --- | --- |
-| `python3 -m pytest -q` from `apps/api` | 323 passed after rebase onto `7acf8db` |
-| `python3 -m pytest --collect-only -q` from `apps/api` | 323 tests collected after rebase |
+| `python3 -m pytest -q` from `apps/api` | 334 passed after rebase onto `b8a0682` |
+| `python3 -m pytest --collect-only -q` from `apps/api` | 334 tests collected after rebase |
 | `python3 scripts/check_migrations.py` from `apps/api` | Migration integrity OK (30 files) |
 | `pnpm --filter @planner/web typecheck` | pass |
 | `pnpm --filter @planner/web test:session` | 15 passed |
@@ -63,7 +63,7 @@ Existing tests were preserved. Hand-minted bearer fixtures now include `purpose=
 
 ## CI
 
-`main` collected 312 API tests after SEC-02. This package adds 11 tests, so the collection and pass-count assertions are 323. Dev and bearer Playwright discovery counts stay 79 and 6. The OPS-02 dedicated-secret test now passes the persisted OAuth-state `db` argument and still asserts the state is not signed with `AUTH_JWT_SECRET`.
+`main` collected 323 API tests after LP-02. This package adds 11 tests, so the collection and pass-count assertions are 334. Dev and bearer Playwright discovery counts stay 79 and 6. The OPS-02 dedicated-secret test now passes the persisted OAuth-state `db` argument and still asserts the state is not signed with `AUTH_JWT_SECRET`.
 
 ## Migrations
 
