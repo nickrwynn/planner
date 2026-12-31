@@ -7,6 +7,7 @@ from uuid import UUID
 from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
+from sqlalchemy.orm.attributes import flag_modified
 
 from app.models.calendar import (
     CalendarAuditEvent,
@@ -157,11 +158,29 @@ def snapshot_calendar(db: Session, *, user: User, reason: str) -> ScheduleSnapsh
     return snap
 
 
+def record_snapshot_estimates_after(db: Session, *, user: User, snapshot: ScheduleSnapshot) -> None:
+    payload = dict(snapshot.snapshot_json or {})
+    current = {
+        str(task.id): task.estimated_minutes
+        for task in db.execute(select(Task).where(Task.user_id == user.id)).scalars()
+    }
+    tasks = []
+    for item in payload.get("tasks") or []:
+        stored = dict(item)
+        stored["estimated_minutes_after"] = current.get(stored["id"], stored.get("estimated_minutes"))
+        tasks.append(stored)
+    payload["tasks"] = tasks
+    snapshot.snapshot_json = payload
+    flag_modified(snapshot, "snapshot_json")
+    db.add(snapshot)
+    db.flush()
+
+
 def update_state(db: Session, *, user: User, data: CalendarStateUpdate) -> CalendarState:
     state = get_or_create_state(db, user=user)
     if data.expected_version is not None and data.expected_version != state.calendar_version:
         raise ValueError("STALE_PROPOSAL")
-    snapshot_calendar(db, user=user, reason="pre_update_state")
+    snap = snapshot_calendar(db, user=user, reason="pre_update_state")
     if data.timezone is not None:
         state.timezone = data.timezone
     if data.min_sleep_minutes is not None:
@@ -171,6 +190,7 @@ def update_state(db: Session, *, user: User, data: CalendarStateUpdate) -> Calen
     if data.preferences_json is not None:
         state.preferences_json = data.preferences_json
     db.add(state)
+    record_snapshot_estimates_after(db, user=user, snapshot=snap)
     bump_version(db, user=user, reason="update_state", commit=False)
     db.commit()
     db.refresh(state)
@@ -200,10 +220,11 @@ def create_block(db: Session, *, user: User, data: CalendarBlockCreate) -> Calen
         task = db.execute(select(Task).where(Task.id == data.task_id, Task.user_id == user.id)).scalar_one_or_none()
         if not task:
             raise ValueError("task not found")
-    snapshot_calendar(db, user=user, reason="pre_create_block")
+    snap = snapshot_calendar(db, user=user, reason="pre_create_block")
     block = CalendarBlock(user_id=user.id, **data.model_dump())
     db.add(block)
     db.flush()
+    record_snapshot_estimates_after(db, user=user, snapshot=snap)
     bump_version(db, user=user, reason="create_block", detail={"block_id": str(block.id)}, commit=False)
     db.commit()
     db.refresh(block)
@@ -226,7 +247,7 @@ def update_block(db: Session, *, user: User, block: CalendarBlock, data: Calenda
     next_end = ensure_utc(payload.get("end_at", block.end_at))
     if next_end <= next_start:
         raise ValueError("end_at must be after start_at")
-    snapshot_calendar(db, user=user, reason="pre_update_block")
+    snap = snapshot_calendar(db, user=user, reason="pre_update_block")
     for key, value in payload.items():
         setattr(block, key, value)
     db.add(block)
@@ -234,6 +255,7 @@ def update_block(db: Session, *, user: User, block: CalendarBlock, data: Calenda
         # Rescheduling a session must never rewrite the assignment deadline.
         task.due_at = original_due
         db.add(task)
+    record_snapshot_estimates_after(db, user=user, snapshot=snap)
     bump_version(db, user=user, reason="update_block", detail={"block_id": str(block.id)}, commit=False)
     db.commit()
     db.refresh(block)
@@ -241,8 +263,9 @@ def update_block(db: Session, *, user: User, block: CalendarBlock, data: Calenda
 
 
 def delete_block(db: Session, *, user: User, block: CalendarBlock) -> None:
-    snapshot_calendar(db, user=user, reason="pre_delete_block")
+    snap = snapshot_calendar(db, user=user, reason="pre_delete_block")
     db.delete(block)
+    record_snapshot_estimates_after(db, user=user, snapshot=snap)
     bump_version(db, user=user, reason="delete_block", commit=False)
     db.commit()
 
@@ -254,11 +277,12 @@ def add_dependency(db: Session, *, user: User, predecessor: UUID, successor: UUI
         task = db.execute(select(Task).where(Task.id == task_id, Task.user_id == user.id)).scalar_one_or_none()
         if not task:
             raise ValueError("task not found")
-    snapshot_calendar(db, user=user, reason="pre_add_dependency")
+    snap = snapshot_calendar(db, user=user, reason="pre_add_dependency")
     edge = TaskDependency(user_id=user.id, predecessor_task_id=predecessor, successor_task_id=successor)
     db.add(edge)
     try:
         db.flush()
+        record_snapshot_estimates_after(db, user=user, snapshot=snap)
         bump_version(db, user=user, reason="add_dependency", commit=False)
         db.commit()
     except IntegrityError as exc:
@@ -553,7 +577,7 @@ def approve_proposal(db: Session, *, user: User, proposal: ScheduleProposal, exp
         if not task or task.status == "done":
             raise ValueError("proposal references a missing or completed task")
 
-    snapshot_calendar(db, user=user, reason="pre_approve")
+    snap = snapshot_calendar(db, user=user, reason="pre_approve")
     id_map: dict[str, str] = {}
     try:
         if pending_intent:
@@ -566,7 +590,7 @@ def approve_proposal(db: Session, *, user: User, proposal: ScheduleProposal, exp
                 commit=False,
             )
             id_map = applied.get("task_id_map") or {}
-            _persist_duration_targets(db, user=user, pending=pending_intent)
+            _persist_duration_targets(db, user=user, pending=pending_intent, req=req)
         existing_sessions = [b for b in list_blocks(db, user=user) if b.kind == "work_session"]
         existing_by_id = {str(b.id): b for b in existing_sessions}
         kept_ids = {str(s.get("block_id")) for s in sessions if s.get("block_id")}
@@ -602,6 +626,7 @@ def approve_proposal(db: Session, *, user: User, proposal: ScheduleProposal, exp
             )
         proposal.status = "approved"
         db.add(proposal)
+        record_snapshot_estimates_after(db, user=user, snapshot=snap)
         bump_version(db, user=user, reason="approve_proposal", detail={"proposal_id": str(proposal.id)}, commit=False)
         db.commit()
     except Exception:
@@ -661,8 +686,9 @@ def restore_snapshot(
     state = get_or_create_state(db, user=user)
     if expected_version is not None and expected_version != state.calendar_version:
         raise ValueError("STALE_PROPOSAL")
+    pre_restore = None
     if record_pre_restore:
-        snapshot_calendar(db, user=user, reason="pre_restore")
+        pre_restore = snapshot_calendar(db, user=user, reason="pre_restore")
     payload = snapshot.snapshot_json
     try:
         for block in list_blocks(db, user=user):
@@ -724,8 +750,13 @@ def restore_snapshot(
                     if (task.logistics_json or {}).get("from_intent"):
                         db.delete(task)
                     continue
-                task.estimated_minutes = stored.get("estimated_minutes")
-                db.add(task)
+                before = stored.get("estimated_minutes")
+                after = stored.get("estimated_minutes_after", before)
+                if task.estimated_minutes == after:
+                    task.estimated_minutes = before
+                    db.add(task)
+        if pre_restore is not None:
+            record_snapshot_estimates_after(db, user=user, snapshot=pre_restore)
         bump_version(db, user=user, reason="restore", detail={"snapshot_id": str(snapshot.id)}, commit=False)
         if commit:
             db.commit()
@@ -773,8 +804,13 @@ def _duration_clause(text: str) -> str:
     return " ".join(matched) if matched else text
 
 
+def _duration_subject(text: str) -> str:
+    match = re.search(r"(.+?)\s+(?:is\s+|are\s+)?taking twice as long", text)
+    return match.group(1).strip() if match else text
+
+
 def _duration_target_ids(problem: SchedulingProblem, pending: dict) -> set[str]:
-    text = _duration_clause(str(pending.get("text") or "").lower())
+    text = _duration_subject(_duration_clause(str(pending.get("text") or "").lower()))
     named = [task for task in problem.tasks if _title_mentioned(task.title or "", text)]
     if named:
         longest = max(len((task.title or "").strip()) for task in named)
@@ -793,19 +829,84 @@ def _duration_target_ids(problem: SchedulingProblem, pending: dict) -> set[str]:
     return set()
 
 
-def _persist_duration_targets(db: Session, *, user: User, pending: dict) -> None:
+def _preserved_minutes_for_task(
+    db: Session,
+    *,
+    user: User,
+    task: Task,
+    req: SolveRequest,
+    timezone_name: str,
+) -> int:
+    blocks = list_blocks(db, user=user)
+    preserved_sessions = []
+    for block in blocks:
+        if block.kind != "work_session" or block.task_id != task.id:
+            continue
+        if block.completed or block.locked:
+            preserved_sessions.append(block)
+        elif req.scope == "find_a_spot":
+            preserved_sessions.append(block)
+        elif req.scope in {"today", "week", "local"}:
+            start = ensure_utc(block.start_at)
+            window_start = ensure_utc(req.horizon_start)
+            window_end = ensure_utc(req.horizon_end)
+            if req.scope == "today":
+                window_end = min(window_end, window_start + timedelta(days=1))
+            elif req.scope == "week":
+                window_end = min(window_end, window_start + timedelta(days=7))
+            else:
+                window_end = min(window_end, window_start + timedelta(hours=12))
+            if start < window_start or start >= window_end:
+                preserved_sessions.append(block)
+    done_minutes = 0
+    for block in preserved_sessions:
+        interval = Interval(
+            start=ensure_utc(block.start_at),
+            end=ensure_utc(block.end_at),
+            title=block.title,
+            block_id=str(block.id),
+            task_id=str(block.task_id) if block.task_id else None,
+            locked=block.locked,
+            completed=block.completed,
+            kind=block.kind,
+        )
+        cover_end = max(ensure_utc(req.horizon_end), ensure_utc(block.end_at))
+        for occ in expand_recurrence(
+            interval, ensure_utc(block.start_at), cover_end, block.recurrence_rule, tz_name=timezone_name
+        ):
+            done_minutes += int((occ.end - occ.start).total_seconds() // 60)
+    return done_minutes
+
+
+def _persist_duration_targets(
+    db: Session,
+    *,
+    user: User,
+    pending: dict,
+    req: SolveRequest | None = None,
+) -> None:
     multiplier = float(pending.get("duration_multiplier") or 1.0)
     if multiplier == 1.0:
         return
+    state = get_or_create_state(db, user=user)
     for task_id in pending.get("duration_target_ids") or []:
         try:
             parsed = UUID(str(task_id))
         except ValueError:
             continue
         task = db.execute(select(Task).where(Task.id == parsed, Task.user_id == user.id)).scalar_one_or_none()
-        if task is None or task.estimated_minutes is None:
+        if task is None:
             continue
-        task.estimated_minutes = max(1, int(round(task.estimated_minutes * multiplier)))
+        base = task.estimated_minutes if task.estimated_minutes is not None else 60
+        preserved = 0
+        if req is not None:
+            preserved = _preserved_minutes_for_task(
+                db, user=user, task=task, req=req, timezone_name=state.timezone
+            )
+        remaining = max(0, base - preserved)
+        if remaining <= 0:
+            continue
+        task.estimated_minutes = preserved + max(1, int(round(remaining * multiplier)))
         db.add(task)
 
 
@@ -846,7 +947,11 @@ def apply_pending_intent_to_problem(problem: SchedulingProblem, pending: dict, *
             prefer_personal = True
     # Target existing work before newly parsed tasks from the same sentence.
     if multiplier != 1.0:
-        targets = _duration_target_ids(problem, pending)
+        stored_targets = pending.get("duration_target_ids")
+        if stored_targets:
+            targets = {str(task_id) for task_id in stored_targets}
+        else:
+            targets = _duration_target_ids(problem, pending)
         pending["duration_multiplier"] = multiplier
         pending["duration_target_ids"] = sorted(targets)
         for task in problem.tasks:
