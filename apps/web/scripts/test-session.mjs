@@ -96,9 +96,8 @@ await test("T-AUTH-01-003 invalid token clears session", async () => {
 });
 
 await test("T-AUTH-01-004 missing token is signed out", async () => {
-  const result = await session.checkStoredSession(async (url) => {
-    assert.equal(String(url), "http://localhost:3000/backend/auth/refresh");
-    return jsonResponse(401, { detail: "Invalid refresh token" });
+  const result = await session.checkStoredSession(async () => {
+    throw new Error("fetch should not run without a session marker");
   });
   assert.equal(result.status, "missing");
 });

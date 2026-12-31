@@ -61,7 +61,7 @@ export function hasRefreshSessionMarker(): boolean {
   return Boolean(memoryAccessToken) || readMarker();
 }
 
-export function setAuthSession(accessToken: string, user: AuthUser) {
+export function setAuthSession(accessToken: string, user: AuthUser, options?: { notify?: boolean }) {
   memoryAccessToken = accessToken;
   memoryAuthUser = user;
   writeMarker(true);
@@ -71,9 +71,16 @@ export function setAuthSession(accessToken: string, user: AuthUser) {
     // ignore
   }
   bumpSessionGeneration();
-  if (typeof window !== "undefined") {
+  if (options?.notify !== false && typeof window !== "undefined") {
     window.dispatchEvent(new Event("aos-auth-changed"));
   }
+}
+
+export function dropLocalSession() {
+  memoryAccessToken = null;
+  memoryAuthUser = null;
+  writeMarker(false);
+  bumpSessionGeneration();
 }
 
 export function updateStoredAuthUser(user: AuthUser) {

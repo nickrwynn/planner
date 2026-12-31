@@ -93,6 +93,9 @@ async function apiFetch(path: string, init: RequestInit): Promise<Response> {
         if (!retry.ok) throw await apiError(retry, captureSessionRequestContext());
         return retry;
       }
+      if (refreshed.status === "unavailable") {
+        throw new Error(refreshed.message);
+      }
     }
   }
   if (!res.ok) throw await apiError(res, request);

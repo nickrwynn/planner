@@ -66,14 +66,19 @@ def test_refresh_rotates_and_rejects_previous_token(client, db_session, monkeypa
     me = client.get("/auth/me", headers={"Authorization": f"Bearer {rotated.json()['access_token']}"})
     assert me.status_code == 200
 
-    reused = client.post("/auth/refresh", json={"refresh_token": first_refresh})
-    assert reused.status_code == 401
+    lost_response_retry = client.post("/auth/refresh", json={"refresh_token": first_refresh})
+    assert lost_response_retry.status_code == 200, lost_response_retry.text
+    third_refresh = lost_response_retry.json()["refresh_token"]
+    assert third_refresh != second_refresh
+
+    reused_after_replacement_used = client.post("/auth/refresh", json={"refresh_token": first_refresh})
+    assert reused_after_replacement_used.status_code == 401
 
     family_rows = db_session.query(RefreshSession).all()
     assert family_rows
     assert all(row.revoked_at is not None for row in family_rows)
 
-    after_reuse = client.post("/auth/refresh", json={"refresh_token": second_refresh})
+    after_reuse = client.post("/auth/refresh", json={"refresh_token": third_refresh})
     assert after_reuse.status_code == 401
 
     monkeypatch.setenv("AUTH_MODE", "dev")
@@ -103,6 +108,25 @@ def test_refresh_cookie_can_restore_session(client, monkeypatch):
     me = client.get("/auth/me", headers={"Authorization": f"Bearer {restored.json()['access_token']}"})
     assert me.status_code == 200
     assert me.json()["email"] == "lifecycle-cookie@test.dev"
+
+    monkeypatch.setenv("AUTH_MODE", "dev")
+    get_settings.cache_clear()
+
+
+def test_concurrent_refresh_rotation_allows_only_one_winner(client, db_session, monkeypatch):
+    _enable_bearer(monkeypatch)
+    body = _register(client, "lifecycle-concurrent@test.dev")
+    refresh = body["refresh_token"]
+
+    first = client.post("/auth/refresh", json={"refresh_token": refresh})
+    second = client.post("/auth/refresh", json={"refresh_token": refresh})
+    statuses = sorted([first.status_code, second.status_code])
+    assert statuses == [200, 200]
+    tokens = {first.json()["refresh_token"], second.json()["refresh_token"]}
+    assert len(tokens) == 2
+
+    live = [row for row in db_session.query(RefreshSession).all() if row.revoked_at is None]
+    assert len(live) == 1
 
     monkeypatch.setenv("AUTH_MODE", "dev")
     get_settings.cache_clear()

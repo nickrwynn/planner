@@ -7,12 +7,14 @@ import {
   AUTH_SESSION_MARKER_KEY,
   AUTH_USER_KEY,
   getStoredAccessToken,
+  getStoredAuthUser,
   hasRefreshSessionMarker,
   isBearerAuthMode,
 } from "../lib/auth";
 import {
   checkStoredSession,
   consumeSessionInvalidated,
+  syncSessionFromStorage,
   SESSION_RECOVERY_MESSAGE,
   SESSION_UNAVAILABLE_MESSAGE,
 } from "../lib/session";
@@ -64,9 +66,14 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       return;
     }
     const tokenChanged = validatedTokenRef.current !== null && validatedTokenRef.current !== token;
-    // Keep the signed-in shell mounted for same-session rechecks. If another
-    // tab replaced the token, hide the previous workspace until /auth/me returns.
-    if (gateRef.current !== "ready" || tokenChanged) {
+    const sameUserRefresh =
+      tokenChanged &&
+      validatedUserIdRef.current !== null &&
+      getStoredAuthUser()?.id === validatedUserIdRef.current;
+    // Keep the signed-in shell mounted for same-session rechecks and same-user
+    // access-token refresh. If another tab replaced the account, hide the
+    // previous workspace until /auth/me returns.
+    if (gateRef.current !== "ready" || (tokenChanged && !sameUserRefresh)) {
       setGate("boot");
     }
     const result = await checkStoredSession();
@@ -105,6 +112,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     };
     const onStorage = (event: StorageEvent) => {
       if (!isAuthStorageKey(event.key)) return;
+      syncSessionFromStorage();
       void validateSession();
     };
     window.addEventListener("aos-auth-changed", onAuthChanged);

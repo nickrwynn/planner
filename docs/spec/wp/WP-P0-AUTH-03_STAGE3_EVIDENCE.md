@@ -11,7 +11,7 @@
 
 | Command | Result |
 | --- | --- |
-| `python3 -m pytest -q` from `apps/api` | 192 passed after rebase onto AUTH-02A/`32f4a19` |
+| `python3 -m pytest -q` from `apps/api` | 193 passed after review fixes |
 | `python3 scripts/check_migrations.py` from `apps/api` | Migration integrity OK (27 files) |
 | `pnpm --filter @planner/web typecheck` | pass |
 | `pnpm --filter @planner/web lint` | pass; existing hook warnings only |

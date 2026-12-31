@@ -1,7 +1,9 @@
 import {
   clearAuthSession,
+  dropLocalSession,
   getSessionGeneration,
   getStoredAccessToken,
+  getStoredAuthUser,
   hasRefreshSessionMarker,
   setAuthSession,
   updateStoredAuthUser,
@@ -135,11 +137,25 @@ export async function refreshStoredSession(
         if (!body?.access_token || !body.user?.id || !body.user?.email) {
           return { status: "unavailable", message: SESSION_UNAVAILABLE_MESSAGE };
         }
-        setAuthSession(body.access_token, body.user);
+        if (request.generation !== getSessionGeneration()) {
+          if (!getStoredAccessToken() && !hasRefreshSessionMarker()) {
+            await logoutSession(fetchImpl, { localAlreadyCleared: true });
+            return { status: "missing" };
+          }
+          const currentUser = getStoredAuthUser();
+          if (currentUser?.id === body.user.id && getStoredAccessToken()) {
+            return { status: "authenticated", user: currentUser };
+          }
+        }
+        const sameUserRefresh = getStoredAuthUser()?.id === body.user.id;
+        setAuthSession(body.access_token, body.user, { notify: !sameUserRefresh });
         return { status: "authenticated", user: body.user };
       } catch {
         return { status: "unavailable", message: SESSION_UNAVAILABLE_MESSAGE };
       }
+    }
+    if (res.status === 429 || res.status >= 500) {
+      return { status: "unavailable", message: SESSION_UNAVAILABLE_MESSAGE };
     }
     if (res.status === 401) {
       if (request.generation !== getSessionGeneration() || getStoredAccessToken() !== request.token) {
@@ -169,6 +185,7 @@ export async function checkStoredSession(
 ): Promise<SessionCheckResult> {
   let token = getStoredAccessToken();
   if (!token) {
+    if (!hasRefreshSessionMarker()) return { status: "missing" };
     return refreshStoredSession(fetchImpl);
   }
   const request = captureSessionRequestContext();
@@ -223,7 +240,11 @@ export async function checkStoredSession(
   return { status: "unavailable", message: SESSION_UNAVAILABLE_MESSAGE };
 }
 
-export async function logoutSession(fetchImpl: typeof fetch = fetch): Promise<void> {
+export async function logoutSession(
+  fetchImpl: typeof fetch = fetch,
+  options?: { localAlreadyCleared?: boolean },
+): Promise<void> {
+  if (!options?.localAlreadyCleared) clearAuthSession();
   try {
     await fetchImpl(`${apiBase()}/auth/logout`, {
       method: "POST",
@@ -235,5 +256,10 @@ export async function logoutSession(fetchImpl: typeof fetch = fetch): Promise<vo
   } catch {
     // Local sign-out still proceeds if the network call fails.
   }
-  clearAuthSession();
+}
+
+export function syncSessionFromStorage(): void {
+  if (!hasRefreshSessionMarker() && getStoredAccessToken()) {
+    dropLocalSession();
+  }
 }
