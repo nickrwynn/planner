@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import pytest
+
 from app.core.config import get_settings
 from app.models.user import User
 
@@ -178,3 +180,94 @@ def test_summary_cap_rejection_discards_artifact(client, db_session, monkeypatch
     usage = client.get("/ai/usage", headers=headers).json()
     assert usage["daily_tokens"] >= 5
     get_settings.cache_clear()
+
+
+def test_reserved_token_hold_blocks_concurrent_token_cap(db_session, monkeypatch):
+    from app.ai.budgets import AIBudgetExceeded, reserve_ai_usage
+
+    user = _mk_user(db_session, "token-hold@test.dev")
+    monkeypatch.setenv("AI_FREE_TIER_DAILY_TOKEN_CAP", "4096")
+    monkeypatch.setenv("AI_MAX_TOKENS_PER_REQUEST", "4096")
+    get_settings.cache_clear()
+    first = reserve_ai_usage(db_session, user_id=user.id, endpoint="/ai/ask", capability="tutoring")
+    assert first.total_tokens == 4096
+    try:
+        reserve_ai_usage(db_session, user_id=user.id, endpoint="/ai/ask", capability="tutoring")
+        raise AssertionError("second reservation should fail closed")
+    except AIBudgetExceeded:
+        pass
+    get_settings.cache_clear()
+
+
+def test_summary_parse_failure_keeps_spent_tokens(client, db_session, monkeypatch):
+    user = _mk_user(db_session, "summary-parse@test.dev")
+    headers = {"X-User-Id": str(user.id)}
+    monkeypatch.setattr("app.api.routes.ai.is_llm_configured", lambda: True)
+
+    def _generate(db, **kwargs):
+        from app.ai.context import get_ai_context
+
+        ctx = get_ai_context()
+        if ctx is not None:
+            ctx.last_llm = _Fake()
+        raise ValueError("Invalid summary JSON shape")
+
+    monkeypatch.setattr("app.api.routes.ai.generate_summary", _generate)
+    course = client.post("/courses", json={"name": "Parse Course"}, headers=headers).json()
+    resource = client.post(
+        "/resources",
+        json={"title": "Notes", "course_id": course["id"], "resource_type": "note"},
+        headers=headers,
+    ).json()
+    res = client.post(
+        "/ai/summaries",
+        json={"resource_ids": [resource["id"]], "title": "Broken"},
+        headers=headers,
+    )
+    assert res.status_code == 422
+    usage = client.get("/ai/usage", headers=headers).json()
+    assert usage["daily_tokens"] >= 5
+
+
+def test_handwriting_empty_result_keeps_spent_tokens(client, db_session, monkeypatch):
+    user = _mk_user(db_session, "handwriting-empty@test.dev")
+    headers = {"X-User-Id": str(user.id)}
+    monkeypatch.setattr("app.api.routes.ai.is_llm_configured", lambda: True)
+
+    class _Empty:
+        content = '{"text":""}'
+        provider = "cursor"
+        model_name = "auto"
+        input_tokens = 3
+        output_tokens = 2
+        total_tokens = 5
+
+    monkeypatch.setattr("app.api.routes.ai.recognize_handwriting", lambda **kwargs: _Empty())
+    res = client.post(
+        "/ai/handwriting",
+        json={"image_base64": "aGVsbG8gd29ybGQ=", "mode": "text"},
+        headers=headers,
+    )
+    assert res.status_code == 502
+    usage = client.get("/ai/usage", headers=headers).json()
+    assert usage["daily_tokens"] >= 5
+
+
+def test_ask_ledger_failure_keeps_spent_tokens(client, db_session, monkeypatch):
+    user = _mk_user(db_session, "ask-ledger@test.dev")
+    headers = {"X-User-Id": str(user.id)}
+    monkeypatch.setattr("app.api.routes.ai.is_llm_configured", lambda: True)
+    monkeypatch.setattr("app.api.routes.ai.chat_completion", lambda **kwargs: _Fake())
+
+    def _boom(*args, **kwargs):
+        raise RuntimeError("ledger write failed")
+
+    monkeypatch.setattr("app.api.routes.ai._record_ai_usage", _boom)
+    with pytest.raises(RuntimeError, match="ledger write failed"):
+        client.post(
+            "/ai/ask",
+            json={"message": "ledger fail", "allow_general_knowledge": True},
+            headers=headers,
+        )
+    usage = client.get("/ai/usage", headers=headers).json()
+    assert usage["daily_tokens"] == 5

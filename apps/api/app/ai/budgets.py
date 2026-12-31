@@ -117,13 +117,17 @@ def reserve_ai_usage(
     # Lock the user row so concurrent reservations cannot both pass the cap check.
     db.execute(select(User).where(User.id == user_id).with_for_update()).scalar_one_or_none()
     enforce_ai_budget(db, user_id=user_id, plan=plan)
+    settings = get_settings()
+    hold_tokens = max(0, settings.ai_max_tokens_per_request)
     row = AIUsageLog(
         user_id=user_id,
         endpoint=endpoint,
         status="reserved",
         capability=capability,
         budget_plan=plan,
-        metadata_json={"reserved": True},
+        total_tokens=hold_tokens,
+        cost_usd=estimate_cost_usd(total_tokens=hold_tokens),
+        metadata_json={"reserved": True, "token_hold": hold_tokens},
     )
     db.add(row)
     db.commit()

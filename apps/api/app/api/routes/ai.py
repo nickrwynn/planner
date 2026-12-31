@@ -101,9 +101,19 @@ def _fail_reservation(
     row = db.get(AIUsageLog, reservation.id) or reservation
     if llm is None and row.status in {"ok", "error", "fallback"}:
         return
-    total_tokens = getattr(llm, "total_tokens", None) if llm is not None else row.total_tokens
-    input_tokens = getattr(llm, "input_tokens", None) if llm is not None else row.input_tokens
-    output_tokens = getattr(llm, "output_tokens", None) if llm is not None else row.output_tokens
+    if llm is not None:
+        total_tokens = getattr(llm, "total_tokens", None)
+        input_tokens = getattr(llm, "input_tokens", None)
+        output_tokens = getattr(llm, "output_tokens", None)
+    elif row.status == "reserved":
+        # Release the in-flight token hold when the provider never returned usage.
+        total_tokens = 0
+        input_tokens = 0
+        output_tokens = 0
+    else:
+        total_tokens = row.total_tokens
+        input_tokens = row.input_tokens
+        output_tokens = row.output_tokens
     cost = estimate_cost_usd(total_tokens=total_tokens) if total_tokens is not None else row.cost_usd
     finalize_ai_usage(
         db,
@@ -379,7 +389,7 @@ def ask(payload: AskRequest, db: Session = Depends(get_db_from_request), user=De
             provider = getattr(llm, "provider", None) or "cursor"
             model_name = getattr(llm, "model_name", None) or os.getenv("CURSOR_MODEL", "auto")
         except HTTPException:
-            _fail_reservation(db, reservation)
+            _fail_reservation(db, reservation, llm=llm)
             raise
         except Exception as exc:
             provider_failed = True
@@ -460,7 +470,7 @@ def ask(payload: AskRequest, db: Session = Depends(get_db_from_request), user=De
     except HTTPException:
         raise
     except Exception:
-        _fail_reservation(db, reservation)
+        _fail_reservation(db, reservation, llm=llm)
         raise
 
     return AskResponse(conversation_id=convo.id, answer=answer, citations=citations)
@@ -528,6 +538,7 @@ def complete(payload: CompleteRequest, db: Session = Depends(get_db_from_request
 
     start = time.perf_counter()
     reservation = _reserve_or_raise(db, user, endpoint="/ai/complete", capability="complete")
+    llm = None
     try:
         with ai_request_context(
             user_id=user.id, db=db, endpoint="/ai/complete", capability="complete"
@@ -538,10 +549,10 @@ def complete(payload: CompleteRequest, db: Session = Depends(get_db_from_request
                 grounding="general",
             )
     except HTTPException:
-        _fail_reservation(db, reservation)
+        _fail_reservation(db, reservation, llm=llm)
         raise
     except Exception:
-        _fail_reservation(db, reservation, provider="cursor")
+        _fail_reservation(db, reservation, provider="cursor", llm=llm)
         # Never surface a completion failure to the editor — just offer nothing.
         return CompleteResponse(completion="", provider=None)
 
@@ -550,19 +561,25 @@ def complete(payload: CompleteRequest, db: Session = Depends(get_db_from_request
     if len(text) > 160:
         text = text[:160].rsplit(" ", 1)[0]
 
-    _record_ai_usage(
-        db,
-        user_id=user.id,
-        endpoint="/ai/complete",
-        status="ok",
-        provider=llm.provider,
-        model_name=llm.model_name,
-        reservation=reservation,
-        llm=llm,
-        capability="complete",
-        latency_ms=round((time.perf_counter() - start) * 1000, 2),
-        metadata_json={"latency_ms": round((time.perf_counter() - start) * 1000, 2)},
-    )
+    try:
+        _record_ai_usage(
+            db,
+            user_id=user.id,
+            endpoint="/ai/complete",
+            status="ok",
+            provider=llm.provider,
+            model_name=llm.model_name,
+            reservation=reservation,
+            llm=llm,
+            capability="complete",
+            latency_ms=round((time.perf_counter() - start) * 1000, 2),
+            metadata_json={"latency_ms": round((time.perf_counter() - start) * 1000, 2)},
+        )
+    except HTTPException:
+        raise
+    except Exception:
+        _fail_reservation(db, reservation, llm=llm)
+        raise
     return CompleteResponse(completion=text, provider=llm.provider)
 
 
@@ -578,6 +595,7 @@ def handwriting(payload: HandwritingRequest, db: Session = Depends(get_db_from_r
         )
     start = time.perf_counter()
     reservation = _reserve_or_raise(db, user, endpoint="/ai/handwriting", capability="handwriting")
+    llm = None
     try:
         with ai_request_context(
             user_id=user.id, db=db, endpoint="/ai/handwriting", capability="handwriting"
@@ -620,7 +638,7 @@ def handwriting(payload: HandwritingRequest, db: Session = Depends(get_db_from_r
     except HTTPException:
         row = db.get(AIUsageLog, reservation.id) if reservation is not None else None
         if row is None or row.status == "reserved":
-            _fail_reservation(db, reservation)
+            _fail_reservation(db, reservation, llm=llm)
         raise
     except Exception as exc:
         try:
@@ -635,6 +653,7 @@ def handwriting(payload: HandwritingRequest, db: Session = Depends(get_db_from_r
             provider="cursor",
             model_name=os.getenv("CURSOR_MODEL", "auto"),
             reservation=reservation,
+            llm=llm,
             capability="handwriting",
             metadata_json={"error": str(exc)[:400]},
         )
@@ -710,6 +729,7 @@ def regenerate_artifact(
 
     reservation = None
     last_llm = None
+    ctx = None
     if is_llm_configured():
         reservation = _reserve_or_raise(
             db, user, endpoint="/ai/artifacts/regenerate", capability="study_artifact"
@@ -743,16 +763,16 @@ def regenerate_artifact(
                 raise HTTPException(status_code=422, detail=f"Unsupported artifact type: {art.artifact_type}")
             last_llm = ctx.last_llm
     except HTTPException:
-        _fail_reservation(db, reservation)
+        _fail_reservation(db, reservation, llm=last_llm or getattr(ctx, "last_llm", None))
         raise
     except ValueError as e:
-        _fail_reservation(db, reservation)
+        _fail_reservation(db, reservation, llm=last_llm or getattr(ctx, "last_llm", None))
         raise HTTPException(status_code=422, detail=str(e)) from e
     except ValidationError as e:
-        _fail_reservation(db, reservation)
+        _fail_reservation(db, reservation, llm=last_llm or getattr(ctx, "last_llm", None))
         raise HTTPException(status_code=422, detail=str(e)) from e
     except Exception:
-        _fail_reservation(db, reservation)
+        _fail_reservation(db, reservation, llm=last_llm or getattr(ctx, "last_llm", None))
         raise
     if reservation is not None:
         _record_usage_or_discard_artifact(
@@ -831,6 +851,7 @@ def summaries(payload: GenerateBaseRequest, db: Session = Depends(get_db_from_re
         else None
     )
     last_llm = None
+    ctx = None
     try:
         with ai_request_context(
             user_id=user.id, db=db, endpoint="/ai/summaries", capability="study_artifact", untrusted_upload=True
@@ -847,13 +868,13 @@ def summaries(payload: GenerateBaseRequest, db: Session = Depends(get_db_from_re
             )
             last_llm = ctx.last_llm
     except ValueError as e:
-        _fail_reservation(db, reservation)
+        _fail_reservation(db, reservation, llm=last_llm or getattr(ctx, "last_llm", None))
         raise HTTPException(status_code=422, detail=str(e)) from e
     except ValidationError as e:
-        _fail_reservation(db, reservation)
+        _fail_reservation(db, reservation, llm=last_llm or getattr(ctx, "last_llm", None))
         raise HTTPException(status_code=422, detail=str(e)) from e
     except Exception:
-        _fail_reservation(db, reservation)
+        _fail_reservation(db, reservation, llm=last_llm or getattr(ctx, "last_llm", None))
         raise
     obj = art.content_json or {}
     _record_usage_or_discard_artifact(
@@ -878,6 +899,7 @@ def flashcards(payload: GenerateBaseRequest, db: Session = Depends(get_db_from_r
         else None
     )
     last_llm = None
+    ctx = None
     try:
         with ai_request_context(
             user_id=user.id, db=db, endpoint="/ai/flashcards", capability="study_artifact", untrusted_upload=True
@@ -895,13 +917,13 @@ def flashcards(payload: GenerateBaseRequest, db: Session = Depends(get_db_from_r
             )
             last_llm = ctx.last_llm
     except ValueError as e:
-        _fail_reservation(db, reservation)
+        _fail_reservation(db, reservation, llm=last_llm or getattr(ctx, "last_llm", None))
         raise HTTPException(status_code=422, detail=str(e)) from e
     except ValidationError as e:
-        _fail_reservation(db, reservation)
+        _fail_reservation(db, reservation, llm=last_llm or getattr(ctx, "last_llm", None))
         raise HTTPException(status_code=422, detail=str(e)) from e
     except Exception:
-        _fail_reservation(db, reservation)
+        _fail_reservation(db, reservation, llm=last_llm or getattr(ctx, "last_llm", None))
         raise
     obj = art.content_json or {}
     _record_usage_or_discard_artifact(
@@ -926,6 +948,7 @@ def quizzes(payload: GenerateBaseRequest, db: Session = Depends(get_db_from_requ
         else None
     )
     last_llm = None
+    ctx = None
     try:
         with ai_request_context(
             user_id=user.id, db=db, endpoint="/ai/quizzes", capability="study_artifact", untrusted_upload=True
@@ -943,13 +966,13 @@ def quizzes(payload: GenerateBaseRequest, db: Session = Depends(get_db_from_requ
             )
             last_llm = ctx.last_llm
     except ValueError as e:
-        _fail_reservation(db, reservation)
+        _fail_reservation(db, reservation, llm=last_llm or getattr(ctx, "last_llm", None))
         raise HTTPException(status_code=422, detail=str(e)) from e
     except ValidationError as e:
-        _fail_reservation(db, reservation)
+        _fail_reservation(db, reservation, llm=last_llm or getattr(ctx, "last_llm", None))
         raise HTTPException(status_code=422, detail=str(e)) from e
     except Exception:
-        _fail_reservation(db, reservation)
+        _fail_reservation(db, reservation, llm=last_llm or getattr(ctx, "last_llm", None))
         raise
     obj = art.content_json or {}
     _record_usage_or_discard_artifact(
@@ -974,6 +997,7 @@ def sample_problems(payload: GenerateBaseRequest, db: Session = Depends(get_db_f
         else None
     )
     last_llm = None
+    ctx = None
     try:
         with ai_request_context(
             user_id=user.id,
@@ -995,13 +1019,13 @@ def sample_problems(payload: GenerateBaseRequest, db: Session = Depends(get_db_f
             )
             last_llm = ctx.last_llm
     except ValueError as e:
-        _fail_reservation(db, reservation)
+        _fail_reservation(db, reservation, llm=last_llm or getattr(ctx, "last_llm", None))
         raise HTTPException(status_code=422, detail=str(e)) from e
     except ValidationError as e:
-        _fail_reservation(db, reservation)
+        _fail_reservation(db, reservation, llm=last_llm or getattr(ctx, "last_llm", None))
         raise HTTPException(status_code=422, detail=str(e)) from e
     except Exception:
-        _fail_reservation(db, reservation)
+        _fail_reservation(db, reservation, llm=last_llm or getattr(ctx, "last_llm", None))
         raise
     obj = art.content_json or {}
     _record_usage_or_discard_artifact(
