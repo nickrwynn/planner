@@ -230,6 +230,16 @@ def test_padded_copy_still_gets_verbatim_penalty(client):
     ).json()
     assert repeated_pad["verbatim_penalty"] > 0
     assert repeated_pad["score"] <= 0.45
+    short_words = "Ions move and cells grow after light."
+    short_pad = client.post(
+        "/study-flows/score",
+        json={
+            "source_text": short_words,
+            "student_text": short_words + " " + " ".join(f"paddingtoken{i}" for i in range(12)),
+        },
+    ).json()
+    assert short_pad["verbatim_penalty"] > 0
+    assert short_pad["score"] <= 0.45
 
 
 def test_no_fixed_learning_styles(client):
