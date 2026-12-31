@@ -23,7 +23,7 @@ Visual builder, execution engine, gates, legacy run migration (WP-P1-SF-02). NL 
 - `apps/api/app/db/base.py`, `main.py`
 - `apps/api/app/services/study_registry.py`
 - `apps/api/app/api/routes/study_registry.py`
-- `apps/api/alembic/versions/0030_study_registry_events.py`
+- `apps/api/alembic/versions/0031_study_registry_events.py`
 - `apps/api/tests/test_study_registry.py`
 - `apps/web/app/study/templates/page.tsx`, `AppNav.tsx`
 
@@ -33,4 +33,4 @@ Six-stage order, method multi-stage support, default templates, server persisten
 
 ## Rollback
 
-Downgrade `0030`. Existing course StudyFlows remain unchanged.
+Downgrade `0031`. Existing course StudyFlows remain unchanged.

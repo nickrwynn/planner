@@ -1,6 +1,6 @@
 """Method registry, six-stage templates, and M2 learning events.
 
-Revision ID: 0030
+Revision ID: 0031
 Revises: 0029
 Create Date: 2026-12-31
 """
@@ -10,7 +10,7 @@ from __future__ import annotations
 import sqlalchemy as sa
 from alembic import op
 
-revision = "0030"
+revision = "0031"
 down_revision = "0029"
 branch_labels = None
 depends_on = None
