@@ -30,6 +30,7 @@ export default function LearningPathsPage() {
   const [effortHours, setEffortHours] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
+  const [savingDraft, setSavingDraft] = useState(false);
 
   async function refresh() {
     setError(null);
@@ -72,13 +73,25 @@ export default function LearningPathsPage() {
       setCurriculum((next.curriculum || []).join("\n"));
       setWeeklyMinutes(next.weekly_minutes_budget != null ? String(next.weekly_minutes_budget) : "");
       setEffortHours(next.estimated_effort_hours != null ? String(next.estimated_effort_hours) : "");
+      setError(null);
     } catch (err) {
       setError(toErrorMessage(err));
     }
   }
 
+  function optionalNumber(value: string, label: string): number | null {
+    const trimmed = value.trim();
+    if (!trimmed) return null;
+    const parsed = Number(trimmed);
+    if (!Number.isFinite(parsed)) {
+      throw new Error(`${label} must be a finite number`);
+    }
+    return parsed;
+  }
+
   async function onSaveDraft() {
-    if (!draft) return;
+    if (!draft || savingDraft) return;
+    setSavingDraft(true);
     try {
       await apiPost("/learning-paths", {
         title: draftTitle.trim() || draft.title,
@@ -88,8 +101,8 @@ export default function LearningPathsPage() {
         prior_knowledge: priorKnowledge.trim() || null,
         prerequisites: splitLines(prerequisites),
         curriculum: splitLines(curriculum),
-        weekly_minutes_budget: weeklyMinutes.trim() ? Number(weeklyMinutes) : null,
-        estimated_effort_hours: effortHours.trim() ? Number(effortHours) : null,
+        weekly_minutes_budget: optionalNumber(weeklyMinutes, "Weekly minutes budget"),
+        estimated_effort_hours: optionalNumber(effortHours, "Estimated effort hours"),
       });
       setDraft(null);
       setNl("");
@@ -101,6 +114,8 @@ export default function LearningPathsPage() {
       await refresh();
     } catch (err) {
       setError(toErrorMessage(err));
+    } finally {
+      setSavingDraft(false);
     }
   }
 
@@ -202,8 +217,8 @@ export default function LearningPathsPage() {
               style={{ display: "block" }}
             />
           </label>
-          <button type="button" onClick={() => void onSaveDraft()}>
-            Save draft
+          <button type="button" onClick={() => void onSaveDraft()} disabled={savingDraft}>
+            {savingDraft ? "Saving…" : "Save draft"}
           </button>
         </section>
       ) : null}

@@ -11,7 +11,7 @@ from app.ai.untrusted import UNTRUSTED_SYSTEM_RULE, wrap_untrusted_source
 
 
 _LEARN_RE = re.compile(
-    r"(?:i want to |i'd like to |help me )?(?:learn|study|prepare for)\s+(.+?)(?:\.(?=(?-i:\s+[A-Z])|\s*$)|$)",
+    r"(?:i want to |i'd like to |help me )?(?:learn|study|prepare for)\s+(.+?)(?:\.(?=(?-i:\s+[A-Z])|\s*$)|[\n\r]|$)",
     re.IGNORECASE,
 )
 _HOURS_RE = re.compile(
@@ -35,7 +35,7 @@ _WORD_HOURS_RE = re.compile(
     re.IGNORECASE,
 )
 _KNOW_RE = re.compile(
-    r"(?:i already know|i know|familiar with)\s+(.+?)(?:\.(?=(?-i:\s+[A-Z])|\s*$)| but |$)",
+    r"(?:i already know|i know|(?<!not )(?<!un)familiar with)\s+(.+?)(?:\.(?=(?-i:\s+[A-Z])|\s*$)| but |[\n\r]|$)",
     re.IGNORECASE,
 )
 ALLOWED_KINDS = {
@@ -47,7 +47,7 @@ ALLOWED_KINDS = {
     "certification",
 }
 _LIMITED_RE = re.compile(
-    r"limited\s+(.+?)\s+experience",
+    r"limited\s+([^.\n]+?)\s+experience",
     re.IGNORECASE,
 )
 
@@ -95,7 +95,7 @@ def parse_path_request(message: str) -> PathDraft:
     prior = None
     know = _KNOW_RE.search(text)
     if know:
-        prior = know.group(1).strip(" .")
+        prior = know.group(1).strip(" .,")
     prerequisites: list[str] = []
     limited = _LIMITED_RE.search(text)
     if limited:
@@ -173,10 +173,12 @@ def maybe_enrich_draft(draft: PathDraft, message: str) -> PathDraft:
             working.curriculum = [str(x) for x in obj["curriculum"] if str(x).strip()]
         if obj.get("weekly_minutes_budget") is not None:
             try:
-                minutes = int(obj["weekly_minutes_budget"])
-                if 0 <= minutes <= 10080:
-                    working.weekly_minutes_budget = minutes
-            except (TypeError, ValueError):
+                raw_minutes = float(obj["weekly_minutes_budget"])
+                if math.isfinite(raw_minutes):
+                    minutes = int(raw_minutes)
+                    if 0 <= minutes <= 10080:
+                        working.weekly_minutes_budget = minutes
+            except (TypeError, ValueError, OverflowError):
                 pass
         if obj.get("estimated_effort_hours") is not None:
             try:

@@ -193,3 +193,57 @@ def test_nl_draft_falls_back_when_ai_cap_is_reached(client, db_session, monkeypa
     assert body["provider"] == "deterministic"
     assert any("deterministic draft" in a.lower() for a in body["assumptions"])
     get_settings.cache_clear()
+
+
+def test_nl_parser_rejects_negated_familiarity_and_keeps_spec_fields(client):
+    negated = client.post(
+        "/learning-paths/draft-from-nl",
+        json={"message": "I want to learn FPGA development. I am not familiar with Verilog."},
+    ).json()
+    assert not negated["prior_knowledge"]
+    unfamiliar = client.post(
+        "/learning-paths/draft-from-nl",
+        json={"message": "I want to learn FPGA development. I am unfamiliar with Verilog."},
+    ).json()
+    assert not unfamiliar["prior_knowledge"]
+    spec = client.post("/learning-paths/draft-from-nl", json={"message": FPGA_NUMERIC}).json()
+    assert spec["prior_knowledge"] == "C++ and computer architecture"
+    multiline = client.post(
+        "/learning-paths/draft-from-nl",
+        json={"message": "I want to learn FPGA development\nI can dedicate 6 hours per week."},
+    ).json()
+    assert multiline["title"] == "FPGA development"
+    crossed = client.post(
+        "/learning-paths/draft-from-nl",
+        json={"message": "I have limited time. Later I gained digital logic experience."},
+    ).json()
+    assert crossed["prerequisites"] == []
+
+
+def test_nl_enrichment_ignores_infinite_weekly_budget(client, monkeypatch):
+    class _Fake:
+        content = '{"title":"FPGA development","weekly_minutes_budget":"inf","estimated_effort_hours":12}'
+        provider = "cursor"
+        model_name = "auto"
+        input_tokens = 2
+        output_tokens = 2
+        total_tokens = 4
+
+    def _complete(**kwargs):
+        from app.ai.context import get_ai_context
+
+        fake = _Fake()
+        ctx = get_ai_context()
+        if ctx is not None:
+            ctx.last_llm = fake
+        return fake
+
+    monkeypatch.setattr("app.api.routes.learning_paths.is_llm_configured", lambda: True)
+    monkeypatch.setattr("app.services.learning_path_nl.is_llm_configured", lambda: True)
+    monkeypatch.setattr("app.services.learning_path_nl.chat_completion", _complete)
+    res = client.post("/learning-paths/draft-from-nl", json={"message": FPGA_NUMERIC})
+    assert res.status_code == 200
+    body = res.json()
+    assert body["weekly_minutes_budget"] == 360
+    assert body["estimated_effort_hours"] == 12
+    assert body["provider"] == "cursor"
