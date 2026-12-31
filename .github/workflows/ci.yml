@@ -81,14 +81,14 @@ jobs:
           echo "$COLLECT"
           COUNT=$(printf '%s\n' "$COLLECT" | sed -n 's/^\([0-9][0-9]*\) tests\? collected.*/\1/p' | tail -n1)
           echo "api_collected=${COUNT}"
-          test "$COUNT" -eq 215
+          test "$COUNT" -eq 216
         working-directory: apps/api
 
       - name: Run API tests
         run: |
           set -euo pipefail
           python -m pytest -q | tee /tmp/api-tests.log
-          grep -E '215 passed' /tmp/api-tests.log
+          grep -E '216 passed' /tmp/api-tests.log
         working-directory: apps/api
 
       - name: Run release-critical API reliability suite
