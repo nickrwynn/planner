@@ -7,7 +7,7 @@
 
 | Command | Result |
 | --- | --- |
-| `python3 -m pytest -q` from `apps/api` | **329 passed** |
+| `python3 -m pytest -q` from `apps/api` | **341 passed** |
 | `pnpm --filter @planner/web typecheck` | success |
 
 Unexecuted: GitHub Actions on this SHA. Do not treat those as passed.
