@@ -39,7 +39,11 @@ def test_prod_overlay_hides_database_and_redis_ports():
     assert "postgres:" in overlay
     assert "redis:" in overlay
     assert "ports: !reset []" in overlay
+    assert "ports: !override" in overlay
+    assert overlay.count("ports:") == overlay.count("ports: !reset []") + overlay.count("ports: !override")
     assert "volumes: !reset []" in overlay
+    assert "api:" in overlay
+    assert "127.0.0.1:${WEB_PORT}:3000" in overlay
     hba = _read("infra/postgres/pg_hba.prod.conf")
     for line in hba.splitlines():
         stripped = line.strip()
@@ -126,6 +130,14 @@ def test_rollback_keeps_existing_env_and_health_gate():
     assert deploy.index("DEPLOY_OK") > deploy.index("LAST_GOOD_FILE")
     assert '[ "$CURRENT_GOOD" != "$NEW_SHA" ]' in deploy
     assert "--renew-anon-volumes" in deploy
+
+
+def test_verify_release_checks_health_through_web_origin():
+    makefile = _read("Makefile")
+    verify = makefile.split("verify-release:", 1)[1]
+    assert "docker-compose.prod.yml" in verify
+    assert "http://127.0.0.1:3000/backend/health" in verify
+    assert "http://localhost:8000/health" not in verify
 
 
 def test_last_deploy_json_is_gitignored():

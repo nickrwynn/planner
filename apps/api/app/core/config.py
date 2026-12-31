@@ -34,6 +34,8 @@ class Settings(BaseSettings):
     rate_limit_enabled: bool = True
     rate_limit_window_seconds: int = 60
     rate_limit_max_requests: int = 120
+    rate_limit_auth_max_requests: int = 20
+    rate_limit_ai_max_requests: int = 30
 
     # AI isolation and free-tier caps.
     # TODO(owner): exact free-tier AI cap numbers are not set (OWNER_DECISIONS.md §4.1).

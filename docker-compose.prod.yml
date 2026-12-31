@@ -13,6 +13,12 @@ services:
   redis:
     ports: !reset []
 
+  api:
+    # Keep the API on the Compose network so clients cannot spoof proxy headers.
+    ports: !reset []
+
   web:
     # Production serves the baked image. Do not reuse a stale anonymous .next volume.
     volumes: !reset []
+    ports: !override
+      - "127.0.0.1:${WEB_PORT}:3000"

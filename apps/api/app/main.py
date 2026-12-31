@@ -98,6 +98,8 @@ def create_app() -> FastAPI:
             redis=Redis.from_url(settings.redis_url),
             window_seconds=settings.rate_limit_window_seconds,
             max_requests=settings.rate_limit_max_requests,
+            auth_max_requests=getattr(settings, "rate_limit_auth_max_requests", 20),
+            ai_max_requests=getattr(settings, "rate_limit_ai_max_requests", 30),
         )
         app.middleware("http")(make_rate_limit_middleware(limiter))
 
