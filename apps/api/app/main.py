@@ -16,6 +16,7 @@ from app.api.routes.ai import router as ai_router
 from app.api.routes.notes import router as notes_router
 from app.api.routes.jobs import router as jobs_router
 from app.api.routes.planner import router as planner_router
+from app.api.routes.calendar import router as calendar_router
 from app.api.routes.integrations_canvas import router as integrations_canvas_router
 from app.api.routes.integrations_google import router as integrations_google_router
 from app.api.routes.study_flows import router as study_flows_router
@@ -139,6 +140,7 @@ def create_app() -> FastAPI:
     app.include_router(notes_router)
     app.include_router(jobs_router)
     app.include_router(planner_router)
+    app.include_router(calendar_router)
     app.include_router(integrations_canvas_router)
     app.include_router(integrations_google_router)
     app.include_router(study_flows_router)
