@@ -187,7 +187,7 @@ def expand_recurrence(
     emitted = 0
     guard = 0
     cursor_local = start_local
-    while guard < 800:
+    while guard < 4000:
         guard += 1
         occ_start = cursor_local.astimezone(timezone.utc)
         if occ_start >= horizon_end_utc:

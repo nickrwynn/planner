@@ -120,10 +120,60 @@ def parse_ics(text: str, *, default_tz: str = "UTC") -> list[dict]:
             current["duration"] = _parse_duration(value)
         elif key == "RRULE":
             current["rrule"] = value.strip()
+        elif key == "STATUS":
+            current["status"] = value.strip().upper()
+        elif key == "EXDATE":
+            current.setdefault("exdates", []).append(_parse_ics_datetime(value, params, default_tz))
+        elif key == "RECURRENCE-ID":
+            current["recurrence_id"] = _parse_ics_datetime(value, params, default_tz)
+        elif key == "TZID" and "tzid" not in current:
+            current["tzid"] = value.strip()
+        if key in {"DTSTART", "DTEND", "DUE"} and params.get("TZID"):
+            current["tzid"] = params.get("TZID")
     return events
 
 
+def _safe_tz_name(name: str | None, fallback: str) -> str:
+    candidate = name or fallback or "UTC"
+    try:
+        ZoneInfo(candidate)
+        return candidate
+    except ZoneInfoNotFoundError:
+        return "UTC"
+
+
+def _expand_monthly(event: dict, tz_name: str, horizon_end: datetime) -> list[dict]:
+    start = event["start_at"]
+    end = event["end_at"]
+    duration = end - start
+    tz = _tz(tz_name, "UTC")
+    local = start.astimezone(tz)
+    out = []
+    year, month = local.year, local.month
+    for _ in range(36):
+        try:
+            occ_local = local.replace(year=year, month=month)
+        except ValueError:
+            occ_local = None
+        if occ_local is not None:
+            occ_start = occ_local.astimezone(timezone.utc)
+            if occ_start >= horizon_end:
+                break
+            item = dict(event)
+            item["start_at"] = occ_start
+            item["end_at"] = occ_start + duration
+            item["occurrence_id"] = f"{event['uid']}:{occ_start.isoformat()}"
+            out.append(item)
+        month += 1
+        if month > 12:
+            month = 1
+            year += 1
+    return out or [event]
+
+
 def _expand_event(event: dict, default_tz: str) -> list[dict]:
+    if str(event.get("status") or "") == "CANCELLED":
+        return []
     start = event.get("start_at")
     end = event.get("end_at")
     rule = event.get("rrule")
@@ -132,22 +182,36 @@ def _expand_event(event: dict, default_tz: str) -> list[dict]:
     from app.scheduling.timegrid import expand_recurrence
     from app.scheduling.types import Interval
 
-    horizon_end = start + timedelta(days=120)
-    occurrences = expand_recurrence(
-        Interval(start=start, end=end, title=event["title"], kind="event"),
-        start,
-        horizon_end,
-        rule,
-        tz_name=default_tz,
-    )
-    expanded = []
-    for occ in occurrences:
-        item = dict(event)
-        item["start_at"] = occ.start
-        item["end_at"] = occ.end
-        item["occurrence_id"] = f"{event['uid']}:{occ.start.isoformat()}"
-        expanded.append(item)
-    return expanded or [event]
+    tz_name = _safe_tz_name(event.get("tzid"), default_tz)
+    now = datetime.now(timezone.utc)
+    horizon_end = max(start, now) + timedelta(days=120)
+    try:
+        if "FREQ=MONTHLY" in rule.upper():
+            expanded = _expand_monthly(event, tz_name, horizon_end)
+        else:
+            occurrences = expand_recurrence(
+                Interval(start=start, end=end, title=event["title"], kind="event"),
+                start,
+                horizon_end,
+                rule,
+                tz_name=tz_name,
+            )
+            expanded = []
+            for occ in occurrences:
+                item = dict(event)
+                item["start_at"] = occ.start
+                item["end_at"] = occ.end
+                item["occurrence_id"] = f"{event['uid']}:{occ.start.isoformat()}"
+                expanded.append(item)
+    except (ValueError, OverflowError):
+        return [event]
+    excluded = {ensure for ensure in (event.get("exdates") or []) if ensure}
+    kept = []
+    for item in expanded or [event]:
+        if any(ex and item.get("start_at") and abs((item["start_at"] - ex).total_seconds()) < 60 for ex in excluded):
+            continue
+        kept.append(item)
+    return kept
 
 
 def host_allowed(url: str) -> bool:
@@ -158,20 +222,67 @@ def host_allowed(url: str) -> bool:
     return any(host == suffix or host.endswith("." + suffix) for suffix in ALLOWED_FETCH_HOST_SUFFIXES)
 
 
+def _assignment_like(event: dict) -> bool:
+    title = str(event.get("title") or "").lower()
+    if event.get("due_at"):
+        return True
+    if event.get("all_day") and any(word in title for word in ("assignment", "homework", "quiz", "exam", "due", "problem")):
+        return True
+    start = event.get("start_at")
+    end = event.get("end_at")
+    if event.get("all_day") and start and end and timedelta(hours=20) <= (end - start) <= timedelta(hours=28):
+        return True
+    return False
+
+
+def _date_only_due(event: dict, default_tz: str) -> datetime | None:
+    if event.get("due_at"):
+        return event["due_at"]
+    start = event.get("start_at")
+    if not start:
+        return None
+    tz = _tz(event.get("tzid"), default_tz)
+    local = start.astimezone(tz)
+    due_local = local.replace(hour=23, minute=59, second=0, microsecond=0)
+    return due_local.astimezone(timezone.utc)
+
+
+def _canvas_assignment_match(db: Session, *, user: User, uid: str) -> Task | None:
+    canvas_tasks = list(
+        db.execute(select(Task).where(Task.user_id == user.id, Task.source_type == "canvas")).scalars()
+    )
+    for task in canvas_tasks:
+        ref = str(task.source_ref or "")
+        if ref and (ref == uid or uid.endswith(ref) or f"assignment-{ref}" in uid or f"assignment_{ref}" in uid):
+            return task
+    return None
+
+
 def import_ics_for_user(db: Session, *, user: User, ics_text: str, source: str = "ics") -> dict:
     state = get_or_create_state(db, user=user)
-    parsed = parse_ics(ics_text, default_tz=state.timezone)
+    source = (source or "ics")[:40]
+    tz_name = _safe_tz_name(state.timezone, "UTC")
+    parsed = parse_ics(ics_text, default_tz=tz_name)
     created_tasks = 0
     created_blocks = 0
+    updated = 0
     skipped = 0
     seen: set[str] = set()
+    overrides = {
+        (event.get("uid"), event.get("recurrence_id"))
+        for event in parsed
+        if event.get("recurrence_id") and event.get("uid")
+    }
     for raw in parsed:
-        for event in _expand_event(raw, state.timezone):
-            uid = event.get("occurrence_id") or event["uid"]
+        for event in _expand_event(raw, tz_name):
+            uid = str(event.get("occurrence_id") or event["uid"])[:200]
             if uid in seen:
                 skipped += 1
                 continue
             seen.add(uid)
+            if event.get("recurrence_id") is None and (event.get("uid"), event.get("start_at")) in overrides:
+                skipped += 1
+                continue
             existing_task = db.execute(
                 select(Task).where(Task.user_id == user.id, Task.source_type == source, Task.source_ref == uid)
             ).scalars().first()
@@ -182,49 +293,69 @@ def import_ics_for_user(db: Session, *, user: User, ics_text: str, source: str =
                     CalendarBlock.external_event_id == uid,
                 )
             ).scalars().first()
-            if existing_task or existing_block:
-                skipped += 1
-                continue
+            canvas_task = _canvas_assignment_match(db, user=user, uid=event["uid"]) if source.startswith("canvas") else None
             start = event.get("start_at")
             end = event.get("end_at")
-            due = event.get("due_at") or start
-            if start and end and end > start:
-                db.add(
-                    CalendarBlock(
-                        user_id=user.id,
-                        kind="event",
-                        title=event["title"][:300],
-                        start_at=start,
-                        end_at=end,
-                        locked=True,
-                        timezone=state.timezone,
-                        source=source,
-                        external_calendar_id=source,
-                        external_event_id=uid,
-                    )
-                )
-                db.flush()
-                created_blocks += 1
-            else:
-                db.add(
-                    Task(
-                        user_id=user.id,
-                        title=event["title"][:300],
-                        due_at=due,
-                        source_type=source,
-                        source_ref=uid,
-                        task_type="assignment",
-                    )
-                )
-                db.flush()
-                created_tasks += 1
+            as_task = _assignment_like(event) or not (start and end and end > start)
+            due = _date_only_due(event, tz_name) if event.get("all_day") or not end else (event.get("due_at") or start)
+            if existing_task or canvas_task:
+                task = existing_task or canvas_task
+                task.title = event["title"][:300]
+                task.due_at = due
+                db.add(task)
+                updated += 1
+                continue
+            if existing_block:
+                existing_block.title = event["title"][:300]
+                if start:
+                    existing_block.start_at = start
+                if end:
+                    existing_block.end_at = end
+                db.add(existing_block)
+                updated += 1
+                continue
+            try:
+                with db.begin_nested():
+                    if not as_task and start and end and end > start:
+                        db.add(
+                            CalendarBlock(
+                                user_id=user.id,
+                                kind="event",
+                                title=event["title"][:300],
+                                start_at=start,
+                                end_at=end,
+                                locked=True,
+                                timezone=tz_name,
+                                source=source,
+                                external_calendar_id=source[:200],
+                                external_event_id=uid,
+                            )
+                        )
+                        db.flush()
+                        created_blocks += 1
+                    else:
+                        db.add(
+                            Task(
+                                user_id=user.id,
+                                title=event["title"][:300],
+                                due_at=due,
+                                source_type=source,
+                                source_ref=uid,
+                                task_type="assignment",
+                            )
+                        )
+                        db.flush()
+                        created_tasks += 1
+            except Exception:
+                skipped += 1
+    if created_tasks or created_blocks or updated:
+        bump_version(db, user=user, reason="ics_import", commit=False)
     db.commit()
-    if created_tasks or created_blocks:
-        bump_version(db, user=user, reason="ics_import")
     return {
         "parsed": len(parsed),
         "created_tasks": created_tasks,
         "created_blocks": created_blocks,
+        "updated": updated,
         "skipped_duplicates": skipped,
         "external_writes": False,
     }

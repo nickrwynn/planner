@@ -23,7 +23,11 @@ def test_ics_import_and_duplicate_prevention(client):
     assert body["created_blocks"] + body["created_tasks"] == 2
     assert body["external_writes"] is False
     second = client.post("/integrations/calendar/ics", json={"ics_text": ICS, "source": "canvas_ical"})
-    assert second.json()["skipped_duplicates"] == 2
+    again = second.json()
+    assert again["created_blocks"] + again["created_tasks"] == 0
+    assert again["updated"] == 2
+    assert len([b for b in client.get("/calendar/blocks").json() if b["title"] == "Homework 3"]) == 1
+    assert len([t for t in client.get("/tasks").json() if t["title"] == "Midterm"]) == 1
 
 
 def test_ics_fetch_rejects_non_allowlisted_url(client):
@@ -94,6 +98,48 @@ def test_ics_unfolds_tzid_duration_and_same_feed_duplicates(client):
     due = next(t["due_at"] for t in tasks if t["title"] == "Problem set")
     assert due.startswith("2026-04-11T04:59:00")
     assert titles.count("Seminar") == 3
+
+
+def test_ics_date_only_assignment_and_cancelled_and_reimport(client):
+    client.patch("/calendar/state", json={"timezone": "America/Chicago"})
+    feed = (
+        "BEGIN:VCALENDAR\n"
+        "BEGIN:VEVENT\n"
+        "UID:event-assignment-55\n"
+        "SUMMARY:Homework 5\n"
+        "DTSTART;VALUE=DATE:20260410\n"
+        "DTEND;VALUE=DATE:20260411\n"
+        "END:VEVENT\n"
+        "BEGIN:VEVENT\n"
+        "UID:cancelled-class\n"
+        "SUMMARY:Cancelled lecture\n"
+        "DTSTART:20260408T150000Z\n"
+        "DTEND:20260408T160000Z\n"
+        "STATUS:CANCELLED\n"
+        "END:VEVENT\n"
+        "BEGIN:VEVENT\n"
+        "UID:bad-rule\n"
+        "SUMMARY:Broken series\n"
+        "DTSTART:20260408T170000Z\n"
+        "DTEND:20260408T180000Z\n"
+        "RRULE:FREQ=WEEKLY;COUNT=nope\n"
+        "END:VEVENT\n"
+        "END:VCALENDAR\n"
+    )
+    first = client.post("/integrations/calendar/ics", json={"ics_text": feed, "source": "canvas_ical"})
+    assert first.status_code == 200
+    tasks = client.get("/tasks").json()
+    homework = next(t for t in tasks if t["title"] == "Homework 5")
+    assert homework["due_at"].startswith("2026-04-11T04:59:00")
+    blocks = client.get("/calendar/blocks").json()
+    assert not any(b["title"] == "Cancelled lecture" for b in blocks)
+    assert not any(b["title"] == "Homework 5" for b in blocks)
+    changed = feed.replace("Homework 5", "Homework 5 revised").replace("20260410", "20260412").replace("20260411", "20260413")
+    second = client.post("/integrations/calendar/ics", json={"ics_text": changed, "source": "canvas_ical"})
+    assert second.status_code == 200
+    tasks = client.get("/tasks").json()
+    revised = next(t for t in tasks if t["title"] == "Homework 5 revised")
+    assert revised["due_at"].startswith("2026-04-13T04:59:00")
 
 
 def test_grade_forecast_requires_actual_scores(client):
