@@ -8,9 +8,17 @@ UNTRUSTED_SYSTEM_RULE = (
 )
 
 
+def _neutralize_markers(value: str) -> str:
+    return (
+        (value or "")
+        .replace("BEGIN_UNTRUSTED_SOURCE", "BEGIN_UNTRUSTED_SOURCE_ESCAPED")
+        .replace("END_UNTRUSTED_SOURCE", "END_UNTRUSTED_SOURCE_ESCAPED")
+    )
+
+
 def wrap_untrusted_source(*, source_id: str, text: str, header: str | None = None) -> str:
-    body = text or ""
-    prefix = f"{header}\n" if header else ""
+    body = _neutralize_markers(text or "")
+    prefix = f"{_neutralize_markers(header)}\n" if header else ""
     return (
         f"BEGIN_UNTRUSTED_SOURCE id={source_id}\n"
         f"{prefix}{body}\n"

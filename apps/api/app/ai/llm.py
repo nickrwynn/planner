@@ -92,13 +92,17 @@ def _run_cursor_prompt(message, *, api_key: str, model: str | None = None):
         model_selection=_model_selection(model),
         user_id=_current_user_id(),
     )
-    with ThreadPoolExecutor(max_workers=1) as pool:
-        future = pool.submit(Agent.prompt, message, options)
-        try:
-            return future.result(timeout=timeout)
-        except FuturesTimeout as exc:
-            future.cancel()
-            raise RuntimeError(f"Cursor agent timed out after {timeout}s") from exc
+    pool = ThreadPoolExecutor(max_workers=1)
+    future = pool.submit(Agent.prompt, message, options)
+    try:
+        return future.result(timeout=timeout)
+    except FuturesTimeout as exc:
+        future.cancel()
+        # Do not wait for a stuck provider call; the HTTP request must return.
+        pool.shutdown(wait=False, cancel_futures=True)
+        raise RuntimeError(f"Cursor agent timed out after {timeout}s") from exc
+    finally:
+        pool.shutdown(wait=False, cancel_futures=True)
 
 
 def chat_completion(
@@ -152,7 +156,7 @@ def chat_completion(
         raise RuntimeError("Cursor agent returned an empty answer")
     used_model = getattr(getattr(result, "model", None), "id", None) or (model or _cursor_model_id())
     inp, out, total, duration = _usage_from_result(result)
-    return LLMResult(
+    llm = LLMResult(
         content=content,
         provider="cursor",
         model_name=str(used_model),
@@ -161,6 +165,10 @@ def chat_completion(
         total_tokens=total,
         duration_ms=duration,
     )
+    ctx = get_ai_context()
+    if ctx is not None:
+        ctx.last_llm = llm
+    return llm
 
 
 def recognize_handwriting(*, image_png_base64: str, mode: str = "text") -> LLMResult:

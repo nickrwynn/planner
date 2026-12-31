@@ -19,7 +19,7 @@ from app.ai.budgets import (
     reserve_ai_usage,
     snapshot_budget,
 )
-from app.ai.context import ai_request_context
+from app.ai.context import ai_request_context, get_ai_context
 from app.ai.llm import chat_completion, is_llm_configured, recognize_handwriting
 from app.ai.retrieval import retrieve_chunks
 from app.ai.json_utils import parse_llm_json_object
@@ -357,27 +357,32 @@ def ask(payload: AskRequest, db: Session = Depends(get_db_from_request), user=De
         content=answer,
         citations_json=[c.model_dump(mode="json") for c in citations],
     )
-    db.add(assistant_msg)
-    db.commit()
-    _record_ai_usage(
-        db,
-        user_id=user.id,
-        endpoint="/ai/ask",
-        status="ok",
-        provider=provider,
-        model_name=model_name,
-        reservation=reservation,
-        llm=llm,
-        capability="tutoring",
-        latency_ms=round((time.perf_counter() - start) * 1000, 2),
-        metadata_json={
-            "top_k": payload.top_k,
-            "retrieved_chunks": len(chunks),
-            "citations": len(citations),
-            "latency_ms": round((time.perf_counter() - start) * 1000, 2),
-            "untrusted_wrapped": True,
-        },
-    )
+    try:
+        db.add(assistant_msg)
+        db.commit()
+        _record_ai_usage(
+            db,
+            user_id=user.id,
+            endpoint="/ai/ask",
+            status="ok" if reservation is not None else "fallback",
+            provider=provider,
+            model_name=model_name,
+            reservation=reservation,
+            llm=llm,
+            capability="tutoring",
+            latency_ms=round((time.perf_counter() - start) * 1000, 2),
+            metadata_json={
+                "top_k": payload.top_k,
+                "retrieved_chunks": len(chunks),
+                "citations": len(citations),
+                "latency_ms": round((time.perf_counter() - start) * 1000, 2),
+                "untrusted_wrapped": True,
+            },
+        )
+    except Exception:
+        if reservation is not None:
+            finalize_ai_usage(db, reservation, status="error")
+        raise
 
     return AskResponse(conversation_id=convo.id, answer=answer, citations=citations)
 
@@ -731,10 +736,11 @@ def summaries(payload: GenerateBaseRequest, db: Session = Depends(get_db_from_re
         if is_llm_configured()
         else None
     )
+    last_llm = None
     try:
         with ai_request_context(
             user_id=user.id, db=db, endpoint="/ai/summaries", capability="study_artifact", untrusted_upload=True
-        ):
+        ) as ctx:
             art = generate_summary(
                 db,
                 user_id=user.id,
@@ -745,12 +751,16 @@ def summaries(payload: GenerateBaseRequest, db: Session = Depends(get_db_from_re
                 page_start=payload.page_start,
                 page_end=payload.page_end,
             )
+            last_llm = ctx.last_llm
     except ValueError as e:
         finalize_ai_usage(db, reservation, status="error")
         raise HTTPException(status_code=422, detail=str(e)) from e
     except ValidationError as e:
         finalize_ai_usage(db, reservation, status="error")
         raise HTTPException(status_code=422, detail=str(e)) from e
+    except Exception:
+        finalize_ai_usage(db, reservation, status="error")
+        raise
     obj = art.content_json or {}
     _record_ai_usage(
         db,
@@ -758,6 +768,7 @@ def summaries(payload: GenerateBaseRequest, db: Session = Depends(get_db_from_re
         endpoint="/ai/summaries",
         status="ok",
         reservation=reservation,
+        llm=last_llm,
         capability="study_artifact",
         metadata_json={"resource_count": len(payload.resource_ids), "section_keys": payload.section_keys},
     )
@@ -771,10 +782,11 @@ def flashcards(payload: GenerateBaseRequest, db: Session = Depends(get_db_from_r
         if is_llm_configured()
         else None
     )
+    last_llm = None
     try:
         with ai_request_context(
             user_id=user.id, db=db, endpoint="/ai/flashcards", capability="study_artifact", untrusted_upload=True
-        ):
+        ) as ctx:
             art = generate_flashcards(
                 db,
                 user_id=user.id,
@@ -786,12 +798,16 @@ def flashcards(payload: GenerateBaseRequest, db: Session = Depends(get_db_from_r
                 page_end=payload.page_end,
                 context_text=payload.context_text,
             )
+            last_llm = ctx.last_llm
     except ValueError as e:
         finalize_ai_usage(db, reservation, status="error")
         raise HTTPException(status_code=422, detail=str(e)) from e
     except ValidationError as e:
         finalize_ai_usage(db, reservation, status="error")
         raise HTTPException(status_code=422, detail=str(e)) from e
+    except Exception:
+        finalize_ai_usage(db, reservation, status="error")
+        raise
     obj = art.content_json or {}
     _record_ai_usage(
         db,
@@ -799,6 +815,7 @@ def flashcards(payload: GenerateBaseRequest, db: Session = Depends(get_db_from_r
         endpoint="/ai/flashcards",
         status="ok",
         reservation=reservation,
+        llm=last_llm,
         capability="study_artifact",
         metadata_json={"resource_count": len(payload.resource_ids), "section_keys": payload.section_keys},
     )
@@ -812,10 +829,11 @@ def quizzes(payload: GenerateBaseRequest, db: Session = Depends(get_db_from_requ
         if is_llm_configured()
         else None
     )
+    last_llm = None
     try:
         with ai_request_context(
             user_id=user.id, db=db, endpoint="/ai/quizzes", capability="study_artifact", untrusted_upload=True
-        ):
+        ) as ctx:
             art = generate_quiz(
                 db,
                 user_id=user.id,
@@ -827,12 +845,16 @@ def quizzes(payload: GenerateBaseRequest, db: Session = Depends(get_db_from_requ
                 page_end=payload.page_end,
                 context_text=payload.context_text,
             )
+            last_llm = ctx.last_llm
     except ValueError as e:
         finalize_ai_usage(db, reservation, status="error")
         raise HTTPException(status_code=422, detail=str(e)) from e
     except ValidationError as e:
         finalize_ai_usage(db, reservation, status="error")
         raise HTTPException(status_code=422, detail=str(e)) from e
+    except Exception:
+        finalize_ai_usage(db, reservation, status="error")
+        raise
     obj = art.content_json or {}
     _record_ai_usage(
         db,
@@ -840,6 +862,7 @@ def quizzes(payload: GenerateBaseRequest, db: Session = Depends(get_db_from_requ
         endpoint="/ai/quizzes",
         status="ok",
         reservation=reservation,
+        llm=last_llm,
         capability="study_artifact",
         metadata_json={"resource_count": len(payload.resource_ids), "section_keys": payload.section_keys},
     )
@@ -853,6 +876,7 @@ def sample_problems(payload: GenerateBaseRequest, db: Session = Depends(get_db_f
         if is_llm_configured()
         else None
     )
+    last_llm = None
     try:
         with ai_request_context(
             user_id=user.id,
@@ -860,7 +884,7 @@ def sample_problems(payload: GenerateBaseRequest, db: Session = Depends(get_db_f
             endpoint="/ai/sample-problems",
             capability="study_artifact",
             untrusted_upload=True,
-        ):
+        ) as ctx:
             art = generate_sample_problems(
                 db,
                 user_id=user.id,
@@ -872,12 +896,16 @@ def sample_problems(payload: GenerateBaseRequest, db: Session = Depends(get_db_f
                 page_end=payload.page_end,
                 context_text=payload.context_text,
             )
+            last_llm = ctx.last_llm
     except ValueError as e:
         finalize_ai_usage(db, reservation, status="error")
         raise HTTPException(status_code=422, detail=str(e)) from e
     except ValidationError as e:
         finalize_ai_usage(db, reservation, status="error")
         raise HTTPException(status_code=422, detail=str(e)) from e
+    except Exception:
+        finalize_ai_usage(db, reservation, status="error")
+        raise
     obj = art.content_json or {}
     _record_ai_usage(
         db,
@@ -885,6 +913,7 @@ def sample_problems(payload: GenerateBaseRequest, db: Session = Depends(get_db_f
         endpoint="/ai/sample-problems",
         status="ok",
         reservation=reservation,
+        llm=last_llm,
         capability="study_artifact",
         metadata_json={"resource_count": len(payload.resource_ids), "section_keys": payload.section_keys},
     )

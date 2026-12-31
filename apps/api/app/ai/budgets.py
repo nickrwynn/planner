@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
 from app.models.ai_usage_log import AIUsageLog
+from app.models.user import User
 
 
 class AIBudgetExceeded(Exception):
@@ -43,6 +44,7 @@ def _count_requests(db: Session, *, user_id: UUID, since: datetime) -> int:
         AIUsageLog.user_id == user_id,
         AIUsageLog.created_at >= since,
         AIUsageLog.status.in_(("ok", "error", "reserved")),
+        AIUsageLog.provider.is_distinct_from("fallback"),
     )
     return int(db.execute(q).scalar_one() or 0)
 
@@ -52,6 +54,7 @@ def _sum_tokens(db: Session, *, user_id: UUID, since: datetime) -> int:
         AIUsageLog.user_id == user_id,
         AIUsageLog.created_at >= since,
         AIUsageLog.status.in_(("ok", "error", "reserved")),
+        AIUsageLog.provider.is_distinct_from("fallback"),
     )
     return int(db.execute(q).scalar_one() or 0)
 
@@ -91,6 +94,15 @@ def enforce_ai_budget(db: Session, *, user_id: UUID, plan: str = "free") -> Budg
         raise AIBudgetExceeded("Monthly AI request cap reached")
     if snap.daily_token_cap >= 0 and snap.daily_tokens >= snap.daily_token_cap:
         raise AIBudgetExceeded("Daily AI token cap reached")
+    settings = get_settings()
+    if (
+        snap.daily_token_cap >= 0
+        and snap.daily_tokens + max(0, settings.ai_max_tokens_per_request) > snap.daily_token_cap
+    ):
+        raise AIBudgetExceeded("Daily AI token cap would be exceeded by this request")
+    estimated = estimate_cost_usd(total_tokens=settings.ai_max_tokens_per_request) or 0.0
+    if estimated > settings.ai_max_cost_usd_per_request:
+        raise AIBudgetExceeded("Per-request AI cost cap is below the configured token ceiling")
     return snap
 
 
@@ -102,6 +114,8 @@ def reserve_ai_usage(
     capability: str,
     plan: str = "free",
 ) -> AIUsageLog:
+    # Lock the user row so concurrent reservations cannot both pass the cap check.
+    db.execute(select(User).where(User.id == user_id).with_for_update()).scalar_one_or_none()
     enforce_ai_budget(db, user_id=user_id, plan=plan)
     row = AIUsageLog(
         user_id=user_id,
@@ -115,6 +129,14 @@ def reserve_ai_usage(
     db.commit()
     db.refresh(row)
     return row
+
+
+def enforce_completed_request_caps(*, total_tokens: int | None, cost_usd: float | None) -> None:
+    settings = get_settings()
+    if total_tokens is not None and total_tokens > settings.ai_max_tokens_per_request:
+        raise AIBudgetExceeded("Per-request AI token cap exceeded")
+    if cost_usd is not None and cost_usd > settings.ai_max_cost_usd_per_request:
+        raise AIBudgetExceeded("Per-request AI cost cap exceeded")
 
 
 def finalize_ai_usage(
