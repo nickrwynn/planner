@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import re
+from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from uuid import UUID
 
@@ -320,6 +321,7 @@ def build_problem_from_db(db: Session, *, user: User, req: SolveRequest) -> Sche
 
     scheduled_task_ids = {str(b.task_id) for b in blocks if b.kind == "work_session" and b.task_id}
     problem_tasks: list[SchedulableTask] = []
+    covered_task_ids: list[str] = []
     for task in tasks:
         logistics = task.logistics_json or {}
         if str(logistics.get("kind") or "") == "event":
@@ -367,6 +369,7 @@ def build_problem_from_db(db: Session, *, user: User, req: SolveRequest) -> Sche
                 done_minutes += int((occ.end - occ.start).total_seconds() // 60)
         remaining = max(0, remaining - done_minutes)
         if remaining <= 0:
+            covered_task_ids.append(str(task.id))
             continue
         problem_tasks.append(
             SchedulableTask(
@@ -449,6 +452,7 @@ def build_problem_from_db(db: Session, *, user: User, req: SolveRequest) -> Sche
         custom_weights=req.custom_weights,
         timeout_seconds=req.timeout_seconds,
         insert_task_ids=insert_ids,
+        covered_task_ids=covered_task_ids,
     )
 
 
@@ -535,14 +539,30 @@ def approve_proposal(db: Session, *, user: User, proposal: ScheduleProposal, exp
         insert_task_ids=insert_ids,
     )
     payload = proposal.payload_json or {}
-    problem = build_problem_from_db(db, user=user, req=req)
     pending_intent = payload.get("pending_intent")
-    synthetic_ids = set(payload.get("synthetic_task_ids") or [])
-    if pending_intent:
-        known_tasks = list(db.execute(select(Task).where(Task.user_id == user.id)).scalars())
-        apply_pending_intent_to_problem(
-            problem, pending_intent, timezone_name=state.timezone, known_tasks=known_tasks
+    if payload.get("from_learning"):
+        problem, _demand, synthetic_ids = build_problem_from_learning(
+            db,
+            user=user,
+            req=req,
+            mastery_aware=bool(payload.get("mastery_aware")),
         )
+        stored_synthetic = set(payload.get("synthetic_task_ids") or [])
+        if stored_synthetic - synthetic_ids:
+            proposal.status = "stale"
+            proposal.solver_status = "STALE_PROPOSAL"
+            db.add(proposal)
+            db.commit()
+            raise ValueError("STALE_PROPOSAL")
+        synthetic_ids |= stored_synthetic
+    else:
+        problem = build_problem_from_db(db, user=user, req=req)
+        synthetic_ids = set(payload.get("synthetic_task_ids") or [])
+        if pending_intent:
+            known_tasks = list(db.execute(select(Task).where(Task.user_id == user.id)).scalars())
+            apply_pending_intent_to_problem(
+                problem, pending_intent, timezone_name=state.timezone, known_tasks=known_tasks
+            )
     rebuilt = SolveResult(
         status=proposal.solver_status,  # type: ignore[arg-type]
         sessions=[],
@@ -612,6 +632,7 @@ def approve_proposal(db: Session, *, user: User, proposal: ScheduleProposal, exp
                 continue
             task_id = s.get("task_id") or None
             mapped = id_map.get(task_id, task_id) if task_id else None
+            learning_key = task_id if task_id in synthetic_ids and (not mapped or mapped in synthetic_ids) else None
             persist_task_id = None if (not mapped or mapped in synthetic_ids) else UUID(mapped)
             db.add(
                 CalendarBlock(
@@ -624,7 +645,8 @@ def approve_proposal(db: Session, *, user: User, proposal: ScheduleProposal, exp
                     timezone=state.timezone,
                     locked=False,
                     completed=False,
-                    source="solver",
+                    source="learning" if learning_key else "solver",
+                    external_event_id=learning_key,
                 )
             )
         proposal.status = "approved"
@@ -1189,6 +1211,123 @@ def apply_intent_side_effects(
     return suggestion
 
 
+
+def extra_tasks_from_demand(demand: dict) -> list[SchedulableTask]:
+    extras: list[SchedulableTask] = []
+    for item in demand.get("items") or []:
+        if item.get("kind") == "task" or item.get("proposal_only"):
+            continue
+        minutes = int(item.get("estimated_minutes") or 0)
+        synthetic_id = item.get("run_id") or item.get("concept_id")
+        if minutes <= 0 or not synthetic_id:
+            continue
+        extras.append(
+            SchedulableTask(
+                task_id=str(synthetic_id),
+                title=item.get("title") or "Learning session",
+                remaining_minutes=minutes,
+                deadline=datetime.fromisoformat(item["due_at"]) if item.get("due_at") else None,
+                splittable=True,
+            )
+        )
+    return extras
+
+
+def build_problem_from_learning(
+    db: Session,
+    *,
+    user: User,
+    req: SolveRequest,
+    mastery_aware: bool,
+) -> tuple[SchedulingProblem, dict, set[str]]:
+    from app.learning.demand import learning_demand
+
+    demand = learning_demand(db, user=user, mastery_aware=mastery_aware)
+    problem = build_problem_from_db(db, user=user, req=req)
+    demand_task_ids = {
+        str(item["task_id"]) for item in demand.get("items") or [] if item.get("kind") == "task" and item.get("task_id")
+    }
+    problem.tasks = [task for task in problem.tasks if task.task_id in demand_task_ids]
+    extras = extra_tasks_from_demand(demand)
+    existing_ids = {task.task_id for task in problem.tasks}
+    synthetic_ids: set[str] = set()
+    live_learning_ids = {extra.task_id for extra in extras}
+    preserved_minutes: dict[str, int] = {}
+    learning_keys: dict[str, str] = {}
+    for block in list_blocks(db, user=user):
+        if block.kind != "work_session" or not block.external_event_id:
+            continue
+        if block.source != "learning":
+            continue
+        learning_keys[str(block.id)] = str(block.external_event_id)
+        # A completed sitting does not cover the next StudyFlow stage.
+        if block.completed:
+            continue
+        minutes = int((ensure_utc(block.end_at) - ensure_utc(block.start_at)).total_seconds() // 60)
+        preserved_minutes[block.external_event_id] = preserved_minutes.get(block.external_event_id, 0) + minutes
+    mapped_sessions = []
+    for session in problem.existing_sessions:
+        key = learning_keys.get(session.block_id or "")
+        if not key:
+            mapped_sessions.append(session)
+            continue
+        # A covering task now owns this StudyFlow work; drop the earlier synthetic sitting.
+        if key not in live_learning_ids and not session.locked and not session.completed:
+            continue
+        mapped_sessions.append(replace(session, task_id=session.task_id or key))
+    problem.existing_sessions = mapped_sessions
+    for extra in extras:
+        if extra.task_id in existing_ids:
+            continue
+        extra.remaining_minutes = max(0, extra.remaining_minutes - preserved_minutes.get(extra.task_id, 0))
+        if extra.remaining_minutes <= 0:
+            synthetic_ids.add(extra.task_id)
+            problem.covered_task_ids.append(extra.task_id)
+            continue
+        problem.tasks.append(extra)
+        synthetic_ids.add(extra.task_id)
+    return problem, demand, synthetic_ids
+
+
+def _store_alternatives(
+    db: Session,
+    *,
+    user: User,
+    req: AlternativesRequest,
+    generated: dict,
+    extra_payload: dict | None = None,
+) -> dict:
+    state = get_or_create_state(db, user=user)
+    stored = []
+    extra = extra_payload or {}
+    for alt in generated["alternatives"]:
+        payload = {
+            **alt,
+            "insert_task_ids": [str(i) for i in req.insert_task_ids],
+            "horizon_start": ensure_utc(req.horizon_start).isoformat(),
+            "horizon_end": ensure_utc(req.horizon_end).isoformat(),
+            **extra,
+        }
+        proposal = ScheduleProposal(
+            user_id=user.id,
+            calendar_version=state.calendar_version,
+            status="draft",
+            profile=alt["profile"],
+            scope=req.scope,
+            solver_status=alt["status"],
+            payload_json=payload,
+            validation_json=alt.get("validation"),
+            explanation_json={"explanation": alt.get("explanation"), "message": generated.get("message")},
+        )
+        db.add(proposal)
+        db.commit()
+        db.refresh(proposal)
+        stored.append({"id": str(proposal.id), **payload, "calendar_version": state.calendar_version, "status": "draft"})
+    generated["alternatives"] = stored
+    generated["calendar_version"] = state.calendar_version
+    return generated
+
+
 def alternatives_for_user(db: Session, *, user: User, req: AlternativesRequest) -> dict:
     state = get_or_create_state(db, user=user)
     if req.expected_version is not None and req.expected_version != state.calendar_version:
@@ -1217,31 +1356,43 @@ def alternatives_for_user(db: Session, *, user: User, req: AlternativesRequest) 
         store_duration_estimates(db, user=user, pending=pending, req=req)
         synthetic_ids = [item["synthetic_id"] for item in pending.get("tasks") or []]
     generated = generate_alternatives(problem, req.profiles)
-    stored = []
-    for alt in generated["alternatives"]:
-        payload = {
-            **alt,
-            "insert_task_ids": [str(i) for i in req.insert_task_ids],
-            "horizon_start": ensure_utc(req.horizon_start).isoformat(),
-            "horizon_end": ensure_utc(req.horizon_end).isoformat(),
-            "pending_intent": pending,
-            "synthetic_task_ids": synthetic_ids,
-        }
-        proposal = ScheduleProposal(
-            user_id=user.id,
-            calendar_version=state.calendar_version,
-            status="draft",
-            profile=alt["profile"],
-            scope=req.scope,
-            solver_status=alt["status"],
-            payload_json=payload,
-            validation_json=alt.get("validation"),
-            explanation_json={"explanation": alt.get("explanation"), "message": generated.get("message")},
-        )
-        db.add(proposal)
-        db.commit()
-        db.refresh(proposal)
-        stored.append({"id": str(proposal.id), **payload, "calendar_version": state.calendar_version, "status": "draft"})
-    generated["alternatives"] = stored
-    generated["calendar_version"] = state.calendar_version
+    return _store_alternatives(
+        db,
+        user=user,
+        req=req,
+        generated=generated,
+        extra_payload={"pending_intent": pending, "synthetic_task_ids": synthetic_ids},
+    )
+
+
+def alternatives_from_learning(
+    db: Session,
+    *,
+    user: User,
+    req: AlternativesRequest,
+    mastery_aware: bool = False,
+) -> dict:
+    # Learning proposals stay drafts. Intent text must not create tasks, events, or constraints.
+    safe_req = req.model_copy(update={"text": None})
+    state = get_or_create_state(db, user=user)
+    if safe_req.expected_version is not None and safe_req.expected_version != state.calendar_version:
+        raise ValueError("STALE_PROPOSAL")
+    problem, demand, synthetic_ids = build_problem_from_learning(
+        db, user=user, req=safe_req, mastery_aware=mastery_aware
+    )
+    generated = generate_alternatives(problem, safe_req.profiles)
+    generated = _store_alternatives(
+        db,
+        user=user,
+        req=safe_req,
+        generated=generated,
+        extra_payload={
+            "from_learning": True,
+            "mastery_aware": mastery_aware,
+            "synthetic_task_ids": sorted(synthetic_ids),
+        },
+    )
+    generated["demand"] = demand
+    generated["calendar_writes_mastery"] = False
+    generated["user_must_approve_calendar_changes"] = True
     return generated

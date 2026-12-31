@@ -76,6 +76,7 @@ class SchedulingProblem:
     slot_minutes: int = 15
     allow_hard_relaxation: bool = False
     insert_task_ids: list[str] = field(default_factory=list)
+    covered_task_ids: list[str] = field(default_factory=list)
 
 
 @dataclass
