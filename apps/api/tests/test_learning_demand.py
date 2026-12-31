@@ -106,3 +106,49 @@ def test_studyflow_stage_follows_live_excerpt_progress(client, db_session):
     assert run_items
     assert run_items[0]["step_key"] == "summarize"
     assert run_items[0]["stage"] == "consolidation"
+
+
+def test_completed_excerpt_uses_next_unfinished_step(client, db_session):
+    from uuid import UUID
+    from app.models.study_flow import StudyFlowRun
+
+    course = client.post("/courses", json={"name": "History"}).json()
+    flow = client.get(f"/study-flows/by-course/{course['id']}").json()
+    run = db_session.get(StudyFlowRun, UUID(flow["active_run"]["id"]))
+    run.progress_json = {
+        "active_excerpt_id": "ex-1",
+        "excerpts": [
+            {
+                "id": "ex-1",
+                "cursor_step_index": 1,
+                "steps": [{"id": "s1", "action": "quiz", "status": "done"}],
+            },
+            {
+                "id": "ex-2",
+                "cursor_step_index": 0,
+                "steps": [{"id": "s2", "action": "read_aloud", "status": "active"}],
+            },
+        ],
+    }
+    db_session.add(run)
+    db_session.commit()
+    body = client.get("/learning/demand").json()
+    run_items = [item for item in body["items"] if item["kind"] == "studyflow_run"]
+    assert run_items
+    assert run_items[0]["step_key"] == "read"
+    assert run_items[0]["stage"] == "acquisition"
+
+    run.progress_json = {
+        "active_excerpt_id": "ex-1",
+        "excerpts": [
+            {
+                "id": "ex-1",
+                "cursor_step_index": 1,
+                "steps": [{"id": "s1", "action": "quiz", "status": "done"}],
+            }
+        ],
+    }
+    db_session.add(run)
+    db_session.commit()
+    body = client.get("/learning/demand").json()
+    assert [item["kind"] for item in body["items"]].count("studyflow_run") == 0
