@@ -5,7 +5,7 @@
 
 | Command | Result |
 | --- | --- |
-| `python3 -m pytest -q` | **187 passed** |
+| `python3 -m pytest -q` | **353 passed** |
 | `pnpm --filter @planner/web typecheck` | success |
 
 | ID | Evidence |

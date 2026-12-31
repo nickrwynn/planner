@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useEffect, useState } from "react";
 import { ErrorState, LoadingState } from "../../../components/async-state";
 import { apiGet, toErrorMessage } from "../../../lib/api";
@@ -44,6 +45,9 @@ export default function StudyTemplatesPage() {
     <main style={{ padding: 24 }}>
       <h1>Six-stage StudyFlows</h1>
       <p>Stages stay in this order. Methods can appear in more than one stage.</p>
+      <p>
+        <Link href="/study/builder">Open builder</Link>
+      </p>
       <ol>
         {stages.map((stage) => (
           <li key={stage.key}>{stage.label}</li>
