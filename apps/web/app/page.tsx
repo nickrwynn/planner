@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { EmptyState, ErrorState, LoadingState } from "../components/async-state";
 import { apiGet, toErrorMessage } from "../lib/api";
-import type { Course, Resource, Task } from "../lib/types";
+import type { Course, LearningPath, Resource, Task } from "../lib/types";
 
 type PlannerNext = {
   task: Task | null;
@@ -39,9 +39,14 @@ function taskHref(task: Task): string {
   return task.course_id ? `/courses/${task.course_id}/tasks` : "/tasks?scope=personal";
 }
 
+function pathHref(path: LearningPath): string {
+  return path.legacy_course_id ? `/courses/${path.legacy_course_id}` : `/paths/${path.id}`;
+}
+
 export default function Home() {
   const router = useRouter();
   const [courses, setCourses] = useState<Course[]>([]);
+  const [paths, setPaths] = useState<LearningPath[]>([]);
   const [tasks, setTasks] = useState<Task[]>([]);
   const [resources, setResources] = useState<Resource[]>([]);
   const [planner, setPlanner] = useState<PlannerNext>({ task: null, reasons: [] });
@@ -54,8 +59,9 @@ export default function Home() {
     setError(null);
     setIsLoading(true);
     try {
-      const [nextCourses, nextTasks, nextResources, nextPlanner, nextUpcoming, nextFlows] = await Promise.all([
+      const [nextCourses, nextPaths, nextTasks, nextResources, nextPlanner, nextUpcoming, nextFlows] = await Promise.all([
         apiGet<Course[]>("/courses"),
+        apiGet<LearningPath[]>("/learning-paths").catch(() => []),
         apiGet<Task[]>("/tasks?limit=100&offset=0"),
         apiGet<Resource[]>("/resources?limit=100&offset=0"),
         apiGet<PlannerNext>("/planner/next"),
@@ -63,6 +69,7 @@ export default function Home() {
         apiGet<InProgressFlow[]>("/study-flows/in-progress").catch(() => []),
       ]);
       setCourses(nextCourses);
+      setPaths(nextPaths);
       setTasks(nextTasks);
       setResources(nextResources);
       setPlanner(nextPlanner);
@@ -93,6 +100,11 @@ export default function Home() {
     const map = new Map(courses.map((c) => [c.id, c.name]));
     return (id: string | null | undefined) => (id ? map.get(id) ?? "Course" : "Personal");
   }, [courses]);
+  const continueFrom = paths[0]
+    ? { href: pathHref(paths[0]), label: paths[0].title }
+    : courses[0]
+      ? { href: `/courses/${courses[0].id}`, label: courses[0].name }
+      : null;
   const dueSoon = upcoming.filter((t) => t.due_at).length;
   const scheduleNote =
     openTasks.length === 0
@@ -149,9 +161,9 @@ export default function Home() {
                   </li>
                 ))}
               </ul>
-            ) : courses.length > 0 ? (
+            ) : continueFrom ? (
               <p style={{ margin: 0 }}>
-                Continue from <Link href="/paths">{courses[0].name}</Link> or open Study.
+                Continue from <Link href={continueFrom.href}>{continueFrom.label}</Link> or open Study.
               </p>
             ) : (
               <EmptyState message="Add a learning path, then start a StudyFlow from a reading." />

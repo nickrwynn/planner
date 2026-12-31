@@ -2,7 +2,7 @@
 
 **Package:** Dashboard, nav, workspace, accessibility  
 **Branch:** `cursor/wp-p2-ux-01-172b`  
-**Baseline:** `51327fd1ea432a5ce7e35922f5f3347b19605b4b`  
+**Baseline:** `b8a0682ad58e8720ac8d6d44623f3fea27603b9a`  
 **Plan:** [`WP-P2-UX-01_STAGE1_PLAN.md`](WP-P2-UX-01_STAGE1_PLAN.md)  
 **Date:** 2026-12-31
 
@@ -13,9 +13,9 @@
 | `pnpm lint` | passed (existing hook warnings only) |
 | `pnpm --filter @planner/web typecheck` | passed |
 | `pnpm --filter @planner/web build` | passed; `/`, `/paths`, `/study`, `/library`, `/insights`, `/settings` emitted |
-| `python3 -m pytest -q` in `apps/api` | **303 passed** |
+| `python3 -m pytest -q` in `apps/api` | **323 passed** |
 | Playwright dev discovery | 82 tests |
-| Local Playwright walkthrough | passed: Today questions, approved nav, Learning Paths, Library Resources/Search, Settings accessibility |
+| Local Playwright walkthrough | passed: Today questions, approved nav, Learning Paths, Library Resources/Search, Settings accessibility; nonacademic path continuation opens `/paths/{id}` |
 
 ## Acceptance checklist
 
@@ -31,7 +31,7 @@ New e2e spec `apps/web/e2e/ux-nav.spec.ts` was added. Existing Dashboard heading
 
 ## Not executed here
 
-- GitHub Actions on the candidate SHA after rebasing onto `main` (`51327fd`)
+- GitHub Actions on the candidate SHA after rebasing onto `main` (`b8a0682`)
 - Full Playwright CI suite
 - iPad device / VoiceOver pass
 
@@ -40,6 +40,7 @@ Do not mark unexecuted checks passed.
 ## Known limitations
 
 - Learning Paths now opens the LP-01 `/paths` UI. `/learning-paths` redirects there.
+- Today’s “What should I learn?” list uses `/learning-paths`, including nonacademic paths, and continuation links open the specific path or course.
 - Six-stage builder and AI calendar UI are later packages.
 
 ## Release recommendation
