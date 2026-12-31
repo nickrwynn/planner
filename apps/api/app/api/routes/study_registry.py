@@ -129,3 +129,116 @@ def list_learning_events(db: Session = Depends(get_db_from_request), user=Depend
         }
         for e in rows
     ]
+
+
+class TemplateSaveRequest(BaseModel):
+    name: str | None = None
+    stages: list[dict]
+
+
+class ExecutionStartRequest(BaseModel):
+    template_id: UUID
+    learning_path_id: UUID | None = None
+    control_mode: str = "manual"
+
+
+class SkipStageRequest(BaseModel):
+    stage_key: str
+
+
+class LegacyImportRequest(BaseModel):
+    name: str = "Imported template"
+    steps: list[dict]
+
+
+class TemplateProposeRequest(BaseModel):
+    message: str = Field(min_length=1, max_length=4000)
+
+
+@router.put("/study-templates/{template_id}")
+def save_study_template(
+    template_id: UUID,
+    payload: TemplateSaveRequest,
+    db: Session = Depends(get_db_from_request),
+    user=Depends(get_current_user),
+):
+    try:
+        return registry.save_template_version(
+            db, user=user, template_id=template_id, stages=payload.stages, name=payload.name
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@router.post("/study-templates/{template_id}/restore/{version}")
+def restore_study_template(
+    template_id: UUID,
+    version: int,
+    db: Session = Depends(get_db_from_request),
+    user=Depends(get_current_user),
+):
+    try:
+        return registry.restore_template_version(db, user=user, template_id=template_id, version=version)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@router.post("/study-executions")
+def start_study_execution(
+    payload: ExecutionStartRequest,
+    db: Session = Depends(get_db_from_request),
+    user=Depends(get_current_user),
+):
+    try:
+        run = registry.start_execution(
+            db,
+            user=user,
+            template_id=payload.template_id,
+            learning_path_id=payload.learning_path_id,
+            control_mode=payload.control_mode,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    return {
+        "id": str(run.id),
+        "template_id": str(run.template_id),
+        "template_version": run.template_version,
+        "status": run.status,
+        "control_mode": run.control_mode,
+        "stage_states": run.stage_states_json,
+    }
+
+
+@router.post("/study-executions/{execution_id}/skip-stage")
+def skip_execution_stage(
+    execution_id: UUID,
+    payload: SkipStageRequest,
+    db: Session = Depends(get_db_from_request),
+    user=Depends(get_current_user),
+):
+    try:
+        run = registry.skip_stage(db, user=user, execution_id=execution_id, stage_key=payload.stage_key)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    return {"id": str(run.id), "stage_states": run.stage_states_json}
+
+
+@router.post("/study-gates/failure")
+def gate_failure(policy: str | None = None, user=Depends(get_current_user)):
+    _ = user
+    return registry.apply_gate_failure(policy=policy)
+
+
+@router.post("/study-templates/import-legacy")
+def import_legacy(
+    payload: LegacyImportRequest,
+    db: Session = Depends(get_db_from_request),
+    user=Depends(get_current_user),
+):
+    return registry.import_legacy_template(db, user=user, steps=payload.steps, name=payload.name)
+
+
+@router.post("/study-templates/propose")
+def propose_template(payload: TemplateProposeRequest, user=Depends(get_current_user)):
+    _ = user
+    return registry.propose_template_from_nl(payload.message)

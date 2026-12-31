@@ -1,0 +1,102 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import { ErrorState, LoadingState } from "../../../components/async-state";
+import { apiGet, apiPut, toErrorMessage } from "../../../lib/api";
+
+type Method = { method_id: string; method_version?: number; enabled?: boolean };
+type Stage = { key: string; label: string; methods: Method[] };
+type Template = { id: string; name: string; subject_family: string };
+type Detail = { id: string; name: string; version: number; stages: Stage[] };
+
+export default function StudyBuilderPage() {
+  const [detail, setDetail] = useState<Detail | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    (async () => {
+      try {
+        const templates = await apiGet<Template[]>("/study-templates");
+        const general = templates.find((t) => t.subject_family === "general") || templates[0];
+        if (general) setDetail(await apiGet<Detail>(`/study-templates/${general.id}`));
+      } catch (e) {
+        setError(toErrorMessage(e));
+      }
+    })();
+  }, []);
+
+  function move(stageKey: string, index: number, delta: number) {
+    if (!detail) return;
+    const stages = detail.stages.map((stage) => {
+      if (stage.key !== stageKey) return stage;
+      const methods = [...stage.methods];
+      const next = index + delta;
+      if (next < 0 || next >= methods.length) return stage;
+      const [item] = methods.splice(index, 1);
+      methods.splice(next, 0, item);
+      return { ...stage, methods };
+    });
+    setDetail({ ...detail, stages });
+  }
+
+  function addQuiz(stageKey: string) {
+    if (!detail) return;
+    setDetail({
+      ...detail,
+      stages: detail.stages.map((stage) =>
+        stage.key === stageKey
+          ? { ...stage, methods: [...stage.methods, { method_id: "quiz", method_version: 1, enabled: true }] }
+          : stage
+      ),
+    });
+  }
+
+  async function save() {
+    if (!detail) return;
+    try {
+      const saved = await apiPut<Detail>(`/study-templates/${detail.id}`, {
+        name: detail.name,
+        stages: detail.stages,
+      });
+      setDetail(saved);
+    } catch (e) {
+      setError(toErrorMessage(e));
+    }
+  }
+
+  if (error) return <ErrorState message={error} />;
+  if (!detail) return <LoadingState label="Loading builder" />;
+
+  return (
+    <main style={{ padding: 24 }}>
+      <h1>StudyFlow builder</h1>
+      <p>Six stages stay in order. Use buttons to reorder; drag is optional later.</p>
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))", gap: 12 }}>
+        {detail.stages.map((stage) => (
+          <section key={stage.key} style={{ border: "1px solid #d1d5db", padding: 8 }}>
+            <h2>{stage.label}</h2>
+            <ul>
+              {stage.methods.map((method, idx) => (
+                <li key={`${method.method_id}-${idx}`}>
+                  {method.method_id}{" "}
+                  <button type="button" onClick={() => move(stage.key, idx, -1)} aria-label={`Move ${method.method_id} up`}>
+                    Up
+                  </button>
+                  <button type="button" onClick={() => move(stage.key, idx, 1)} aria-label={`Move ${method.method_id} down`}>
+                    Down
+                  </button>
+                </li>
+              ))}
+            </ul>
+            <button type="button" onClick={() => addQuiz(stage.key)}>
+              Add quiz
+            </button>
+          </section>
+        ))}
+      </div>
+      <button type="button" onClick={() => void save()}>
+        Save new version
+      </button>
+    </main>
+  );
+}
