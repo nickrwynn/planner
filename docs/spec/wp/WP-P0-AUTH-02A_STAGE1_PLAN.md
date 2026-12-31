@@ -54,7 +54,7 @@ Stage 2 may change only:
 - `apps/api/app/db/base.py`
 - `apps/api/app/api/routes/integrations_canvas.py`
 - `apps/api/app/api/routes/integrations_google.py`
-- `apps/api/alembic/versions/0027_oauth_states.py` (new)
+- `apps/api/alembic/versions/0028_oauth_states.py` (new)
 - `apps/api/tests/test_auth_register_login.py` (production claim assertions only; keep the existing non-production claim test)
 - `apps/api/tests/test_auth_bearer.py` (add `purpose=access` to hand-minted access tokens)
 - `apps/api/tests/test_auth_session_recovery.py` (add `purpose=access` to the expired-token fixture)
@@ -117,7 +117,7 @@ Do not mark unexecuted tests passed. Do not weaken, skip, or delete existing tes
 
 ## 6. Rollback
 
-Revert the package commit. Downgrade Alembic revision `0027` to drop `oauth_states`. No production secret change is required to roll back.
+Revert the package commit. Downgrade Alembic revision `0028` to drop `oauth_states`. No production secret change is required to roll back.
 
 ## 7. Follow-on
 
