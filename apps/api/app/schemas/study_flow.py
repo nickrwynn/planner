@@ -36,7 +36,7 @@ class StudyFlowRunRead(BaseModel):
 
 class StudyFlowRead(BaseModel):
     id: UUID
-    course_id: UUID
+    course_id: UUID | None
     name: str
     template_key: str
     status: str

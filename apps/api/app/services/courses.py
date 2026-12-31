@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session
 from app.models.course import Course
 from app.models.user import User
 from app.schemas.course import CourseCreate, CourseUpdate
+from app.services import learning_paths as path_service
 from app.services import tasks as task_service
 
 
@@ -26,6 +27,8 @@ def get_course(db: Session, *, user: User, course_id: UUID) -> Course | None:
 def create_course(db: Session, *, user: User, data: CourseCreate) -> Course:
     course = Course(user_id=user.id, **data.model_dump())
     db.add(course)
+    db.flush()
+    path_service.ensure_path_for_course(db, course=course)
     db.commit()
     db.refresh(course)
     return course
@@ -36,6 +39,8 @@ def update_course(db: Session, *, course: Course, data: CourseUpdate) -> Course:
     for k, v in patch.items():
         setattr(course, k, v)
     db.add(course)
+    db.flush()
+    path_service.ensure_path_for_course(db, course=course)
     db.commit()
     db.refresh(course)
     return course

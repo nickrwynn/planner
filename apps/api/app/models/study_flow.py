@@ -17,7 +17,12 @@ class StudyFlow(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     )
 
     user_id: Mapped[UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
-    course_id: Mapped[UUID] = mapped_column(ForeignKey("courses.id", ondelete="CASCADE"), index=True)
+    course_id: Mapped[UUID | None] = mapped_column(
+        ForeignKey("courses.id", ondelete="SET NULL"), index=True, nullable=True
+    )
+    learning_path_id: Mapped[UUID | None] = mapped_column(
+        ForeignKey("learning_paths.id", ondelete="SET NULL"), index=True, nullable=True
+    )
     name: Mapped[str] = mapped_column(String(200), nullable=False)
     template_key: Mapped[str] = mapped_column(String(100), nullable=False, default="default_retrieval")
     status: Mapped[str] = mapped_column(String(30), nullable=False, default="active")

@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session
 from app.api.deps import get_current_user, get_db_from_request
 from app.schemas.course import CourseCreate, CourseGradeSummary, CourseRead, CourseUpdate
 from app.services import courses as course_service
+from app.services import learning_paths as path_service
 
 router = APIRouter(prefix="/courses", tags=["courses"])
 
@@ -48,6 +49,7 @@ def delete_course(course_id: UUID, db: Session = Depends(get_db_from_request), u
     course = course_service.get_course(db, user=user, course_id=course_id)
     if not course:
         raise HTTPException(status_code=404, detail="Course not found")
+    path_service.archive_path_for_deleted_course(db, course=course)
     db.delete(course)
     db.commit()
     return {"ok": True}

@@ -19,6 +19,7 @@ from app.api.routes.planner import router as planner_router
 from app.api.routes.integrations_canvas import router as integrations_canvas_router
 from app.api.routes.integrations_google import router as integrations_google_router
 from app.api.routes.study_flows import router as study_flows_router
+from app.api.routes.learning_paths import router as learning_paths_router
 from app.api.routes.auth import router as auth_router
 from app.api.middleware.rate_limit import RedisRateLimiter, make_rate_limit_middleware
 from app.core.telemetry import emit_diagnostic, setup_telemetry
@@ -142,6 +143,7 @@ def create_app() -> FastAPI:
 
     app.include_router(auth_router)
     app.include_router(courses_router)
+    app.include_router(learning_paths_router)
     app.include_router(tasks_router)
     app.include_router(resources_router)
     app.include_router(notebooks_router)

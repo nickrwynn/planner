@@ -21,6 +21,7 @@ from app.schemas.canvas import CanvasConnectRequest, CanvasStatusRead, CanvasSyn
 from app.services.canvas_client import CanvasAPIError, CanvasClient, normalize_canvas_base_url
 from app.services import canvas_oauth
 from app.services import jobs as job_service
+from app.services.learning_paths import archive_path_for_deleted_course, ensure_path_for_course
 from app.services.resource_lifecycle import record_resource_event, transition_resource_lifecycle
 from app.services.secret_crypto import decrypt_secret, encrypt_secret
 from app.services.section_notebooks import ensure_section_notebook
@@ -391,7 +392,7 @@ def _collapse_duplicate_canvas_courses(db: Session, *, user: User) -> int:
     """Keep one course per Canvas id; re-point children and delete extras."""
     from app.models.notebook import Notebook
     from app.models.resource import Resource
-    from app.models.study_flow import StudyFlow
+    from app.models.study_flow import StudyFlow, StudyFlowRun
 
     rows = (
         db.execute(
@@ -416,7 +417,7 @@ def _collapse_duplicate_canvas_courses(db: Session, *, user: User) -> int:
         for dup in group:
             if dup.id == keep.id:
                 continue
-            for model in (Resource, Task, Notebook, StudyFlow):
+            for model in (Resource, Task, Notebook):
                 kids = (
                     db.execute(select(model).where(model.user_id == user.id, model.course_id == dup.id))
                     .scalars()
@@ -425,8 +426,56 @@ def _collapse_duplicate_canvas_courses(db: Session, *, user: User) -> int:
                 for kid in kids:
                     kid.course_id = keep.id
                     db.add(kid)
+            keep_flows = {
+                flow.template_key: flow
+                for flow in db.execute(
+                    select(StudyFlow).where(StudyFlow.user_id == user.id, StudyFlow.course_id == keep.id)
+                )
+                .scalars()
+                .all()
+            }
+            dup_flows = (
+                db.execute(select(StudyFlow).where(StudyFlow.user_id == user.id, StudyFlow.course_id == dup.id))
+                .scalars()
+                .all()
+            )
+            for flow in dup_flows:
+                existing = keep_flows.get(flow.template_key)
+                if existing is None:
+                    flow.course_id = keep.id
+                    db.add(flow)
+                    keep_flows[flow.template_key] = flow
+                    continue
+                # Same template already exists on the kept course; move runs, then drop the duplicate flow.
+                runs = (
+                    db.execute(select(StudyFlowRun).where(StudyFlowRun.flow_id == flow.id))
+                    .scalars()
+                    .all()
+                )
+                for run in runs:
+                    run.flow_id = existing.id
+                    db.add(run)
+                db.flush()
+                active_runs = (
+                    db.execute(
+                        select(StudyFlowRun)
+                        .where(StudyFlowRun.flow_id == existing.id, StudyFlowRun.status == "in_progress")
+                        .order_by(StudyFlowRun.started_at.desc())
+                    )
+                    .scalars()
+                    .all()
+                )
+                for stale in active_runs[1:]:
+                    stale.status = "superseded"
+                    db.add(stale)
+                db.delete(flow)
+            # Sessions disable autoflush, so persist the move before archive queries the duplicate.
+            db.flush()
+            archive_path_for_deleted_course(db, course=dup)
             db.delete(dup)
             removed += 1
+        if len(group) >= 2:
+            ensure_path_for_course(db, course=keep)
     if removed:
         db.flush()
     return removed
@@ -1594,9 +1643,11 @@ def sync_canvas(db: Session, *, user: User, redis: Redis) -> CanvasSyncResult:
         raise
 
     for canvas_course in canvas_courses:
+        course = None
         try:
             course = _upsert_course(db, user=user, canvas_course=canvas_course)
             db.flush()
+            ensure_path_for_course(db, course=course)
             courses_upserted += 1
             course_id = canvas_course.get("id")
             if course_id is not None:
@@ -1790,8 +1841,14 @@ def sync_canvas(db: Session, *, user: User, redis: Redis) -> CanvasSyncResult:
                     syllabi_upserted += 1
             except Exception as exc:  # noqa: BLE001
                 errors.append(f"syllabus course={course_id}: {exc}")
+            ensure_path_for_course(db, course=course)
         except Exception as exc:  # noqa: BLE001
             errors.append(f"course={canvas_course.get('id')}: {exc}")
+            if course is not None:
+                try:
+                    ensure_path_for_course(db, course=course)
+                except Exception as attach_exc:  # noqa: BLE001
+                    errors.append(f"path link course={canvas_course.get('id')}: {attach_exc}")
 
     try:
         _collapse_duplicate_canvas_courses(db, user=user)

@@ -9,6 +9,7 @@ from app.models.course import Course
 from app.models.notebook import Notebook
 from app.models.user import User
 from app.schemas.notebook import NotebookCreate, NotebookUpdate
+from app.services.learning_paths import attach_course_child
 
 
 def list_notebooks(db: Session, *, user: User, course_id: UUID | None = None) -> list[Notebook]:
@@ -42,6 +43,8 @@ def create_notebook(db: Session, *, user: User, data: NotebookCreate) -> Noteboo
             raise ValueError("Parent notebook not found")
     notebook = Notebook(user_id=user.id, **data.model_dump())
     db.add(notebook)
+    db.flush()
+    attach_course_child(db, user_id=user.id, course_id=notebook.course_id, child=notebook)
     db.commit()
     db.refresh(notebook)
     return notebook
@@ -58,6 +61,8 @@ def update_notebook(db: Session, *, notebook: Notebook, data: NotebookUpdate) ->
     for k, v in patch.items():
         setattr(notebook, k, v)
     db.add(notebook)
+    if "course_id" in patch:
+        attach_course_child(db, user_id=notebook.user_id, course_id=notebook.course_id, child=notebook)
     db.commit()
     db.refresh(notebook)
     return notebook
