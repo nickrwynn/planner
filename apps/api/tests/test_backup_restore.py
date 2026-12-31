@@ -4,13 +4,21 @@ import os
 import subprocess
 from pathlib import Path
 
+import pytest
+
 
 def _repo_root() -> Path:
     here = Path(__file__).resolve()
     for parent in here.parents:
         if (parent / "scripts" / "backup-local.sh").is_file():
             return parent
-    raise AssertionError("repository root not found")
+    pytest.skip(
+        "repository files are not mounted in the API container",
+        allow_module_level=True,
+    )
+
+
+_repo_root()
 
 
 def test_local_file_backup_restore_drill(tmp_path):
@@ -98,6 +106,7 @@ def test_backup_restore_scripts_reset_schema_and_avoid_compose_hostname():
     assert "restore-prev" in restore
     assert "host backups" in backup
     assert "host restores" in restore
+    assert "db_role_from_url" in restore
 
 
 def test_default_storage_backend_remains_local():

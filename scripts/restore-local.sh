@@ -47,8 +47,23 @@ compose_cmd() {
   fi
 }
 
+db_role_from_url() {
+  local url user
+  url="$(libpq_url "${DATABASE_URL:-}")"
+  user="$(printf '%s' "$url" | sed -n 's#^[a-zA-Z0-9+]*://\([^:/?@]*\).*#\1#p')"
+  if [[ "$user" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]]; then
+    printf '%s' "$user"
+    return
+  fi
+  printf '%s' "${POSTGRES_USER:-planner}"
+}
+
 reset_schema_sql() {
-  local user="${POSTGRES_USER:-planner}"
+  local user="${1:-${POSTGRES_USER:-planner}}"
+  if [[ ! "$user" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]]; then
+    echo "invalid database role for schema reset" >&2
+    exit 1
+  fi
   printf 'DROP SCHEMA IF EXISTS public CASCADE; CREATE SCHEMA public; GRANT ALL ON SCHEMA public TO %s; GRANT ALL ON SCHEMA public TO public;' "$user"
 }
 
@@ -105,13 +120,13 @@ if [ "$FILES_ONLY" != "1" ]; then
       echo "psql is required for DATABASE_URL host restores" >&2
       exit 1
     fi
-    { printf '%s\n' "$(reset_schema_sql)"; cat "$SRC/postgres.sql"; } \
+    { printf '%s\n' "$(reset_schema_sql "$(db_role_from_url)")"; cat "$SRC/postgres.sql"; } \
       | psql -v ON_ERROR_STOP=1 --single-transaction "$(libpq_url "$DATABASE_URL")"
     restored=1
   elif command -v docker >/dev/null 2>&1; then
     load_db_password
     compose_cmd
-    { printf '%s\n' "$(reset_schema_sql)"; cat "$SRC/postgres.sql"; } \
+    { printf '%s\n' "$(reset_schema_sql "${POSTGRES_USER:-planner}")"; cat "$SRC/postgres.sql"; } \
       | "${compose[@]}" exec -T -e "PGPASSWORD=${POSTGRES_PASSWORD:-planner}" postgres \
         psql -v ON_ERROR_STOP=1 --single-transaction -U "${POSTGRES_USER:-planner}" "${POSTGRES_DB:-planner}"
     restored=1

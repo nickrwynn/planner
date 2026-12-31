@@ -141,6 +141,15 @@ def test_s3_pdf_materialize_failure_is_storage_error(db_session, monkeypatch):
     assert resource.parse_error_code == "storage_read_error"
 
 
+def test_storage_path_column_error_is_not_classified_as_storage_read():
+    from app.indexing.pipeline import _classify_index_error
+
+    assert (
+        _classify_index_error(RuntimeError('column "storage_path" of relation "resources" does not exist'))
+        == "indexing_error"
+    )
+
+
 def test_client_cannot_set_storage_path(client):
     created = client.post("/resources", json={"title": "Path injection", "storage_path": "s3://studyflows/other/secret.txt"})
     assert created.status_code == 200
