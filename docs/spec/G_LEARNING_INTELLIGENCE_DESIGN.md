@@ -1,6 +1,7 @@
 # G. Learning intelligence design
 
 **Master spec:** [`MASTER_SPEC.md`](MASTER_SPEC.md) Part II–III, §§79–80  
+**Amendments:** [`ADDENDUM_001.md`](ADDENDUM_001.md)  
 **Requirements:** SF-LRN-*, SF-KG-*, SF-LS-*, SF-EV-*, SF-MS-*, SF-RET-*, SF-TIC-001, SF-ME-001  
 **Baseline:** client effort timers, quiz/recall mastery %, token-overlap comprehension, Ask/Study Lab generation. No graph, ledger, or retention scheduler.
 
@@ -53,6 +54,12 @@ Learner state per concept/skill: mastery vs retention, retrieval successes/failu
 Competence dimensions: recognition, recall, comprehension, application, reasoning, transfer, physical execution. Aggregates must be explainable.
 
 ## 3. Event ledger
+
+The full knowledge graph and retention algorithms can wait. The basic event **schema** cannot: it starts in M2 with StudyFlow execution so M2–M4 activities produce evidence M5 can use.
+
+M2 minimum: event schema, method/template versions, assessment attempts, assistance level, active duration.  
+M4: confusion/intervention outcomes and TIC.  
+M5: graph, learner state, transparent mastery, retention scheduling, method-effectiveness analytics.
 
 Server-authoritative events: start/complete, explanation, confusion, intervention, hint, assessment outcomes, misconception, practice, review, template change, progression.
 

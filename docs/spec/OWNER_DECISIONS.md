@@ -1,94 +1,67 @@
-# Owner decisions required
+# Owner decisions
 
-**Master spec:** [`MASTER_SPEC.md`](MASTER_SPEC.md)  
-**Audience:** Nick Wynn  
-**Rule:** these items must not be silently decided in implementation PRs (spec §84).
+**Master spec:** [`MASTER_SPEC.md`](MASTER_SPEC.md) (frozen)  
+**Addendum:** [`ADDENDUM_001.md`](ADDENDUM_001.md)  
+**Authorization:** [`reviews/2026-12-31_PHASE0_INDEPENDENT_REVIEW.md`](reviews/2026-12-31_PHASE0_INDEPENDENT_REVIEW.md) §14  
+**Audience:** Nick Wynn
 
-Phase 0 planning is complete enough to approve a first sequence. Feature implementation should wait for the decisions marked **blocking**.
+Phase 0 planning direction is approved with amendments. Phase 0 is **not cleared**. Production and external beta are **NO_GO**. Only `WP-P0-CI-01` Stage 1 planning is authorized.
 
-## 1. Spec table — decisions and assumptions requiring verification
+## 1. Specification assumptions — decided
 
-From the master spec. Recommendations, not yet owner-final.
-
-| Item | Proposed direction | Audit note | Owner decision needed |
-| --- | --- | --- | --- |
-| Scheduling solver | Google OR-Tools CP-SAT | Not in repo today | Approve CP-SAT as the Phase 3 solver, or name an alternative |
-| Mastery model | Transparent rules initially; evaluate Bayesian Knowledge Tracing | Current scores are client % and token overlap | Approve rules-first |
-| Spaced repetition | Evaluate FSRS | No retention scheduler exists | Approve FSRS evaluation vs SM-2/other |
-| Mathematical validation | SymPy and appropriate deterministic tools | Not integrated | Approve SymPy evaluation in Phase 4 |
-| Database | Continue PostgreSQL; evaluate pgvector | JSON embeddings today; feasibility doc exists | Approve Postgres-only until measured need |
-| Architecture | Modular monolith | Matches current stack | Approve; do not rebuild |
-| Navigation | Today, Calendar, Learning Paths, Study, Library, Insights | Current nav is Dashboard, Courses, Calendar | Approve as hypothesis pending usability testing (spec §48) |
-| Pricing | Freemium with proposed Plus and Pro tiers | No billing | Confirm prices stay hypotheses until cost/WTP data |
-| Development governance | Three-stage planning, implementation, and verification | Not yet practiced on feature WPs | Approve as the process for substantial WPs |
-| Initial market | College STEM students, while retaining universal functionality | Current product is TAMU/Canvas-centric | Approve beachhead vs universal day-one UX |
-
-## 2. Additional decisions
-
-| ID | Topic | Why it matters | Recommendation | Blocking? |
-| --- | --- | --- | --- | --- |
-| OD-01 | Approve this Phase 0 pack as the planning baseline | Later WPs trace here | Approve with edits | **Yes** |
-| OD-02 | First work-package sequence | Spec asks for sequence before implementation | See §5 | **Yes** |
-| OD-03 | Production auth recovery vs full session redesign | TestFlight-class `Invalid bearer token` | Do recovery + stable secrets first; refresh/revoke immediately after | **Yes** |
-| OD-04 | Access token storage | JWT in `localStorage` | Keep short-term with XSS hardening; plan httpOnly/Keychain | No for first recovery WP |
-| OD-05 | Access token TTL | 30 days, no refresh | Keep until refresh exists; then shorten | After OD-03 |
-| OD-06 | Account claiming | Register takes passwordless rows | Disable in production now | **Yes** |
-| OD-07 | Canvas cookie capture | TAMU Duo workaround | Allow as documented temporary path **or** require OAuth/PAT only | **Yes** before Canvas work |
-| OD-08 | Canvas QR / `mobile_verify` | Unofficial client impersonation | Disable unless institution authorizes | **Yes** before expanding Canvas |
-| OD-09 | Storage backend | S3 incomplete | Stay on local disk + backups for private beta | **Yes** before any S3 switch |
-| OD-10 | Production origin | sslip.io vs CloudFront vs mystudyflow.app | Pick one origin for TestFlight and API | **Yes** for deploy WP |
-| OD-11 | Keep Capacitor remote WebView | Spec: no native rewrite without need | Keep | No |
-| OD-12 | Learning Path vs Course | Migration shape | Keep `courses` as compatibility facade in Phase 1 | **Yes** before M1 |
-| OD-13 | Current StudyFlow default mapping into six stages | Migration UX | Use mapping in design E; owner may reorder | Before M2 |
-| OD-14 | Quiz fail default | Current `restart_sequence` vs spec targeted remediation | Change default to targeted remediation | Before M2 gates |
-| OD-15 | AI provider | Cursor SDK today | Keep Cursor as adapter; do not block M0 on multi-provider | No |
-| OD-16 | Calendar scope for first release | Spec flagship | Manual calendar remains; AI calendar is M3 | No |
-| OD-17 | Grades UI copy | Completion vs grade | Keep “complete”; add real grades only with Canvas grade data | No |
-| OD-18 | Private beta user data / FERPA | College students | Legal review before institutional claims; no compliance claims now | Before institutional sales |
-| OD-19 | CI runner / Playwright pin | e2e broken on ubuntu 26.04 | Pin OS or Playwright | **Yes** for CI WP |
-| OD-20 | Whether PR #1 FUNCTIONALITY.md merges separately | Useful index | Optional; Phase 0 docs stand alone | No |
-
-## 3. Contradictions between current functionality and the spec
-
-| Current | Spec | Proposed handling |
+| Item | Decision | Notes |
 | --- | --- | --- |
-| Course/Canvas is the root | Universal Learning Paths; LMS optional | Phase 1 paths; keep courses |
-| StudyFlows = excerpt retrieval loop | Six-stage lifecycle | Phase 2 engine; migrate actions into stages |
-| Templates in localStorage | Server-authoritative templates | Phase 2 persist; migrate keys |
-| Quiz fail restarts sequence | Targeted remediation default | OD-14 |
-| Token-overlap “comprehension” | Meaningful assessment | Phase 4 rubric |
-| Completion % as course progress | Outcomes ≠ completion | Keep completion labeled as completion; add mastery later |
-| Manual calendar | NL multi-alternative AI calendar | Phase 3; keep manual editor |
-| Dashboard is settings/Canvas heavy | Today-style priorities | Phase 7, can start earlier |
-| Nav hides notes/search/lab | Spec IA | OD navigation row |
-| Canvas cookie/QR | Authorized OAuth preferred | OD-07, OD-08 |
-| Cursor agent as the AI | Provider-independent orchestration | Adapter now, routing later |
-| AUTH_MODE=dev e2e | Production-mode auth tests | CI WP |
-| Academic Ask prompt copy | Universal learning | Soften copy when paths land |
+| Scheduling solver | Approve | OR-Tools CP-SAT initial candidate; benchmark + independent validator required |
+| Mastery model | Approve | Transparent rules first; evaluate BKT after meaningful assessment data |
+| Spaced repetition | Approve | Evaluate FSRS against simpler baselines; do not force flashcard models onto physical/procedural skills |
+| Mathematical validation | Approve | Evaluate SymPy; domain-aware validation and resource limits |
+| Database | Approve | PostgreSQL first, including relational graphs; pgvector only when justified |
+| Architecture | Approve | Modular monolith, worker, existing frontend/native shell |
+| Navigation | Approve as hypothesis | Today, Calendar, Learning Paths, Study, Library, Insights; validate by usability testing |
+| Pricing | Amend | Calendar `$4.99`/mo and Complete `$8.99`/mo are current monthly hypotheses. Annual `$39.99`/`$79.99`, 14-day Complete trial, and permanent free tier remain hypotheses pending owner confirmation |
+| Development governance | Approve | Three-stage packages for substantial changes; lighter process for small copy/visual fixes |
+| Initial market | Approve with qualification | College STEM is the marketing beachhead; universal architecture is day-one |
 
-## 4. Residual risks if owner delays
+## 2. OD-01 to OD-20 — decided
 
-- TestFlight users can remain stuck with invalid sessions after a secret-rotating deploy.
-- CI cannot prove API or e2e health.
-- Passwordless account claim remains exploitable.
-- Clean-clone Lightsail deploy is incomplete.
-- Feature work on a red CI baseline will be hard to verify.
+| ID | Decision | Record |
+| --- | --- | --- |
+| OD-01 | AMEND | Approve Phase 0 as a planning foundation conditional on the adopted review. Do not declare M0 complete. |
+| OD-02 | AMEND | CI first for verification, but immediate containment of exposed production risks must not wait. Sequence expanded in tracker. |
+| OD-03 | APPROVE | Immediate session recovery, then secure sessions and revocation before broader beta. |
+| OD-04 | AMEND | `localStorage` only as a temporary controlled-remediation exception. Secure session storage before broader beta. Prohibit shared production browser bearer tokens. |
+| OD-05 | AMEND | Keep compatibility temporarily; shorten access-token lifetime after refresh/revocation exist. Verify deployed Compose actually propagates TTL (`AUTH_JWT_TTL_HOURS` is not currently passed in `docker-compose.yml`). |
+| OD-06 | APPROVE | Disable unauthenticated passwordless account claiming in production. Preserve existing account data. Require authorized recovery. |
+| OD-07 | AMEND | Prefer institution-authorized OAuth or permitted PAT. Do not expand session-cookie capture without authorization and security review. |
+| OD-08 | APPROVE | Disable unofficial QR/`mobile_verify` unless institutionally authorized. Enforce server-side. |
+| OD-09 | AMEND | Local storage for private beta only after a database-and-file recovery drill. Do not enable incomplete S3. |
+| OD-10 | AMEND | One verified stable HTTPS production origin. Prefer the custom domain if campus access, certificates, callbacks, and WebView behavior are validated. |
+| OD-11 | APPROVE | Keep Capacitor. Require origin restrictions and native bridge security tests. |
+| OD-12 | AMEND | Keep `courses` as compatibility facade. Define field authority, institution identity, association consistency, deletion, and rollback. |
+| OD-13 | AMEND | Approve six-stage mapping for new compatibility templates. Preserve historical and in-progress run semantics. |
+| OD-14 | APPROVE | Targeted remediation is the default for new StudyFlows. Preserve existing user-configured behavior where appropriate. |
+| OD-15 | AMEND | Retain Cursor as an adapter only with demonstrated tool, filesystem, network, tenant, and cost boundaries. Does not block CI remediation. |
+| OD-16 | APPROVE | Keep the manual calendar. Develop AI scheduling as a parallel flagship after Gate 0B. |
+| OD-17 | APPROVE | Keep completion terminology. Grade forecasting requires actual grading data. |
+| OD-18 | AMEND | Privacy review, disclosure, retention, and third-party processing safeguards before inviting external users. No unsupported compliance claims. |
+| OD-19 | AMEND | Pin compatible runner and Playwright versions, frozen installs, development and production-equivalent bearer coverage. |
+| OD-20 | APPROVE | PR #1 may merge separately as a baseline-specific functionality reference after normal review. |
 
-## 5. Recommended first work packages (in order)
+## 3. Contradictions
 
-1. **WP-P0-CI-01** — Restore CI (`PYTHONPATH`/`python -m pytest`, Playwright/runner, start bearer e2e). Without this, later security and feature claims cannot be verified.
-2. **WP-P0-AUTH-01** — Session recovery: `/auth/me` on boot, 401 clears session, no raw `Invalid bearer token` on dashboard/Canvas.
-3. **WP-P0-AUTH-02** — Stable JWT/integrations secrets across deploy; disable production account claiming; negative tests.
-4. **WP-P0-OPS-01** — Deploy completeness (missing `user-data.sh` or replacement), production Compose does not publish Postgres/Redis, single public origin.
-5. **WP-P1-LP-01** — Learning Path domain and course backfill, after M0 decisions OD-12 and a green CI baseline.
+Unchanged in substance from the original pack; handling is now bound by the decisions above. Canvas cookie/QR, localStorage sessions, course-centered IA, and current StudyFlow sequences remain contradictions until the corresponding packages land or the capability is disabled.
 
-WP-P0-STO-01 and WP-P0-SEC-01 should follow immediately if beta storage or Canvas expansion is imminent. Six-stage builder and AI calendar should start only after M0, and may then proceed in parallel (spec dependency note).
+## 4. Still needing owner confirmation
 
-## 6. Approval requested
+These were **not** finally confirmed by the adopted approval block:
 
-Please approve or amend:
+1. Annual prices `$39.99` Calendar and `$79.99` Complete.
+2. Permanent free tier scope and limits.
+3. 14-day Complete trial duration.
+4. Exact production origin (OD-10 requires validation first).
+5. Whether any current production Canvas cookie/QR use is institutionally authorized; until then OD-08 disables QR and OD-07 forbids expansion.
+6. Independent review of [`wp/WP-P0-CI-01_STAGE1_PLAN.md`](wp/WP-P0-CI-01_STAGE1_PLAN.md) before CI implementation.
 
-- the Phase 0 documents in `docs/spec/`
-- the verification table in §1
-- OD-01 through OD-10 and OD-12
-- the five-package sequence in §5
+## 5. Authorized next step
+
+Review the CI-01 Stage 1 plan. Do not implement it until that review authorizes Stage 2.

@@ -1,6 +1,7 @@
 # F. AI calendar design
 
 **Master spec:** [`MASTER_SPEC.md`](MASTER_SPEC.md) §§27–40, 50, 78, 87  
+**Amendments:** [`ADDENDUM_001.md`](ADDENDUM_001.md)  
 **Requirements:** SF-CAL-001 … SF-CAL-015  
 **Baseline:** manual month calendar over `tasks`; heuristic `/planner/next`. No optimizer, drafts, or external calendars.
 
@@ -54,17 +55,32 @@ Profiles: Balanced, Front-loaded, Performance-oriented, Low-stress, Deep work, C
 
 Conceptual objective (spec §34) with documented weights or lexicographic priorities. Disruption penalty (spec §35) when modifying an accepted schedule.
 
-Independent validator checks overlap, locks, deadlines, sleep, split rules, and timezone/DST **after** the solver.
+Solver outcomes must be distinct:
+
+| Status | Meaning |
+| --- | --- |
+| OPTIMAL | Best solution established under the defined objective |
+| FEASIBLE | Valid solution found; optimality not established |
+| INFEASIBLE | Solver established that no solution satisfies the modeled constraints |
+| UNKNOWN / TIMEOUT | Solver has not established feasibility or infeasibility |
+| INVALID_INPUT | Scheduling inputs are invalid or incomplete |
+| STALE_PROPOSAL | Calendar changed since proposal generation |
+
+A timeout must never be presented as proof that no schedule exists.
+
+The independent validator must check more than overlap. It independently verifies task coverage, required work duration, remaining effort, deadline integrity, locks, completed history, travel/setup, dependencies, split restrictions, recurrence, availability, time zones and DST, authorized rescheduling scope, and absence of silently dropped commitments. Generated combinatorial tests are required for larger calendars, not only hand-written examples.
 
 ## 6. Rescheduling scopes
 
 | User intent | Scope |
 | --- | --- |
-| Find a spot | Insert; move nothing locked |
-| Adjust locally | Nearby flexible sessions |
-| Replan today | Remaining hours today |
-| Replan this week | Remaining week |
-| Replan everything | Remaining horizon |
+| Find a spot | Insert the new activity; move **no** existing activity |
+| Adjust locally | Move flexible activities within a defined local window |
+| Replan today | Reorganize remaining flexible activities today |
+| Replan this week | Reorganize remaining flexible activities this week |
+| Replan everything | Reorganize the remaining planning horizon |
+
+Even full regeneration preserves locked commitments, completed history, and underlying task deadlines.
 
 If insertion requires disruption, offer minimal disruption, redistribution, and wider replan. Preserve completed history. Never silently delete tasks or mark unfinished work done.
 
@@ -86,9 +102,9 @@ Persistent conversational panel plus calendar. Proposals visually distinct from 
 
 Reuse current month grid as the accepted-schedule view.
 
-## 10. Learning integration (later Phase 6)
+## 10. Learning integration
 
-Learning engine emits session demand from stages, mastery, retention, exams, practical work. Calendar allocates; user approves changes. Not all six stages need one sitting (spec §40).
+Basic learning-to-calendar integration can begin after M2 and M3: stage/session demand, estimated duration, exam dates. Mastery- and retention-aware scheduling additionally depends on M5. Calendar allocates; user approves changes. Not all six stages need one sitting (spec §40).
 
 ## 11. External calendars
 

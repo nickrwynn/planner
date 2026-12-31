@@ -1,6 +1,7 @@
 # D. Universal Learning Path migration plan
 
 **Master spec:** [`MASTER_SPEC.md`](MASTER_SPEC.md) §§4, 54, 60, 76  
+**Amendments:** [`ADDENDUM_001.md`](ADDENDUM_001.md); OD-12  
 **Requirements:** SF-LP-001 … SF-LP-006, SF-PRD-001, SF-DAT-001  
 **Baseline:** courses are the root entity (`apps/api/app/models/course.py`). Study flows require `course_id`.
 
@@ -60,29 +61,49 @@ StudyFlow execution for path-only resources depends on Phase 2 engine work; Phas
 
 ## 6. Natural-language create
 
-Parse intent into a draft path (prerequisites, curriculum proposal, workload). User edits before save. Do not enroll in external courses (spec §4).
+Natural-language curriculum generation is a follow-on package after `WP-P1-LP-01`, not part of the initial migration. When implemented: parse intent into a draft path, user edits before save, do not enroll in external courses (spec §4).
 
-## 7. Data-loss risks
+## 7. Consistency contract (OD-12)
+
+| Concern | Rule |
+| --- | --- |
+| Field authority | During facade period, `courses` remains authoritative for academic name/code/term/color/Canvas source. Path copies those fields and is updated in the same transaction. Path-only fields (objectives, weekly budget, nonacademic metadata) live on the path. |
+| Legacy course API writes | Updating a course updates the associated path in the same transaction. Path writes that change academic facade fields update the course in the same transaction. |
+| Canvas sync | Create/update course and path association transactionally. |
+| Institution identity | External Canvas ids are namespaced by institution/connection (`base_url` or connection id), not only `(user_id, source_type, source_ref)`. Current unique index `uq_courses_user_canvas_source` is `(user_id, source_type, source_ref)` and does not include institution. `_upsert_course` also adopts manual courses by code/name. |
+| Cross-user associations | Reject at service layer; add DB constraints where practical. |
+| Repeated migration | No duplicate paths or associations. |
+| Failed migration | Recover without partial path/course drift. |
+| Course deletion | Define whether the path is archived, detached, or deleted. Learning history, notes, and resources must not be silently destroyed. Default: archive the academic path and retain history unless the user explicitly deletes learning data. |
+| Downgrade after nonacademic paths exist | Preserve nonacademic path data. Do not drop `learning_paths` if any path lacks a course. |
+| Fabricated evidence | Migration must not invent mastery, completion, or learning events. |
+
+## 8. Data-loss risks
 
 | Risk | Mitigation |
 | --- | --- |
-| Duplicate Canvas courses | Keep `0024` unique `(user, source_type, source_ref)` |
+| Duplicate Canvas courses | Keep `0024` uniqueness and add institution/connection namespace before multi-institution use |
+| Manual-course adoption | Test code/name adoption before adding path associations |
 | Orphan study flows | Backfill path id before any UI switch |
 | Notebooks with `course_id` SET NULL | Path association must not depend solely on course FK |
 | Client localStorage templates keyed by `courseId` | Keep course keys until template migration (Phase 2) |
 | iPad cached JS | Compatibility APIs remain until TestFlight clients update |
 
-## 8. Rollback
+## 9. Rollback
 
 Phase 1 migrations must downgrade by dropping new tables/columns only if no nonacademic paths exist, or by leaving additive tables in place and reverting application code. Prefer expand/contract: additive first, contract later.
 
-## 9. Acceptance
+## 10. Acceptance
 
 - Existing user sees the same courses, files, notes, tasks, and in-progress StudyFlows.
 - New user can create “Learn Piano” with no Canvas and no course.
 - Canvas sync still creates academic structure and now also a path association.
 - Ownership tests cover cross-user path access.
+- Pre/post migration counts and key field values match.
+- Institution-scoped Canvas identifiers do not collide across connections.
+- Course deletion and downgrade preserve learning history as specified above.
+- No fabricated mastery or learning events.
 
-## 10. Out of scope for the migration package
+## 11. Out of scope for the migration package
 
-Six-stage builder, knowledge graph, AI calendar, Canvas OAuth rewrite. Those consume Learning Paths later.
+Six-stage builder, knowledge graph, AI calendar, Canvas OAuth rewrite, and natural-language curriculum generation. Those consume Learning Paths later. `WP-P1-LP-01` must be usable without an LLM or educational institution.

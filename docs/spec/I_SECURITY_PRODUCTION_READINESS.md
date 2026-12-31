@@ -1,10 +1,11 @@
 # I. Security and production readiness plan
 
 **Master spec:** [`MASTER_SPEC.md`](MASTER_SPEC.md) §§63–69, 89  
+**Amendments:** [`ADDENDUM_001.md`](ADDENDUM_001.md)  
 **Baseline SHA:** `9d02363`  
 **This document does not change code.**
 
-Phase 0 exit requires a security-reviewed foundation. Several items below are currently open.
+Phase 0 is **not cleared**. External beta and commercial production are **NO_GO**. Several items below are currently open. Unresolved critical exposures must be remediated or the affected capability disabled; they are not acceptable ordinary beta limitations.
 
 ## 1. Immediate authentication issue (spec §63)
 
@@ -18,9 +19,10 @@ See also [`A_CURRENT_STATE_AUDIT.md`](A_CURRENT_STATE_AUDIT.md) §8.
 - Dashboard and Canvas status render that `detail` string (`page.tsx`, `canvas-connect-panel.tsx`).
 - 401 does not clear the session.
 
-**Leading hypothesis:** persisted WebView JWT signed with a previous `AUTH_JWT_SECRET`. `scripts/aws-lightsail-up.ps1` generates a new JWT secret on every run and writes `.env`. Secondary: 30-day expiry with no refresh.
+**Confirmed:** invalid tokens leave the UI looking signed in; the Lightsail script regenerates signing secrets.  
+**Not proven:** that a secret change caused the specific TestFlight failure.
 
-**Proposed fix:** WP-P0-AUTH-01 and WP-P0-AUTH-02. Confirm with production deploy history and redacted token `exp`/signature check. Do not log raw tokens.
+**Proposed fix:** WP-P0-AUTH-01 for session recovery; WP-P0-OPS-02 for stable/separated secrets; WP-P0-AUTH-03 for refresh/revocation. Confirm with production deploy history and redacted token `exp`/signature check. Do not log raw tokens.
 
 Ordinary users must see sign-in/recovery guidance, not raw bearer errors (spec §63).
 
@@ -47,17 +49,17 @@ Ordinary users must see sign-in/recovery guidance, not raw bearer errors (spec �
 - **Plan:** owner decision; prefer institution OAuth developer keys; keep PAT as advanced fallback; treat cookie capture as a documented temporary path if the owner accepts residual risk for TAMU Duo.
 - **Tests:** unauthorized integration access.
 
-### 2.4 S3 501 / boto3 missing
+### 2.4 S3 incomplete
 
-- **Evidence:** `resources.py` content GET returns 501 for `s3://`. `s3.py` imports boto3 at runtime. `requirements.txt` has no boto3.
-- **Impact:** enabling `STORAGE_BACKEND=s3` cannot serve PDFs; uploads may fail at import.
-- **Plan:** WP-P0-STO-01. Do not switch production to S3 until read/write/delete/recovery work.
+- **Evidence:** `s3.py` implements `put_object` and `delete_object`. `boto3` is imported at runtime and is not in `requirements.txt`. `resources.py` content GET returns 501 for `s3://`.
+- **Impact:** enabling `STORAGE_BACKEND=s3` cannot serve PDFs; startup/put may fail if boto3 is absent.
+- **Plan:** OD-09 — retain local storage for private beta only after a verified database-and-file recovery drill. Do not enable incomplete S3.
 
 ### 2.5 Lightsail missing `user-data.sh`
 
 - **Evidence:** `scripts/aws-lightsail-up.ps1` lines 52 and 130 reference `infra/aws/user-data.sh`. Repo `infra/` contains only `postgres/pg_hba.conf`.
 - **Impact:** clean-clone deploy cannot create/bootstrap the instance as scripted.
-- **Plan:** restore the missing script or rewrite deploy; stop writing secrets into git-adjacent `infra/aws/last-deploy.json` without ignore rules.
+- **Plan:** restore the missing script or rewrite deploy. `last-deploy.json` stores infrastructure metadata and public origins, not JWT secrets or DB passwords; still gitignore it as environment-specific. Separate risks: secret-bearing temp deploy scripts, `.env` permissions, and `StrictHostKeyChecking=no`.
 
 ### 2.6 CI `api_tests` ModuleNotFoundError `app`
 
@@ -75,12 +77,26 @@ Ordinary users must see sign-in/recovery guidance, not raw bearer errors (spec �
 - **Evidence:** `docker-compose.yml` publishes `${POSTGRES_PORT}:5432` and `${REDIS_PORT}:6379`. `pg_hba.conf` is `trust` for `0.0.0.0/0`. Lightsail script opens 22/80/443 publicly, not 5432/6379, **if** the host firewall stays that way. Compose on a public VM would still bind DB ports on the instance.
 - **Plan:** production profile must not publish DB/Redis; require passwords even on private Docker networks; do not use `trust` outside local dev.
 
-## 3. Additional findings
+## 3. Newly registered findings (SEC-NEW-01…07)
+
+Independent verification is in [`A_CURRENT_STATE_AUDIT.md`](A_CURRENT_STATE_AUDIT.md) §13. All seven were confirmed as source-level risks. SEC-NEW-01 still needs a live endpoint reproduction in AUTH-02A. SEC-NEW-04 is unverified isolation, not a demonstrated sandbox escape.
+
+| ID | Finding | Package |
+| --- | --- | --- |
+| SEC-NEW-01 | Access tokens and OAuth-state JWTs can share a signing key; bearer validation does not require token purpose; OAuth state is not single-use | WP-P0-AUTH-02A, WP-P0-OPS-02 |
+| SEC-NEW-02 | Canvas base URL allows HTTP; no institution allowlist; redirects, pagination Link URLs, and `download_bytes` can send credentials to unvalidated destinations | WP-P0-SEC-01 |
+| SEC-NEW-03 | Rate-limit identity uses unauthenticated headers; Redis errors fail open; no endpoint-specific auth/AI limits | WP-P0-SEC-02 |
+| SEC-NEW-04 | Cursor agent isolation is prompt-and-cwd only; filesystem, tools, network, env, tenant, duration, and cost are not demonstrated | WP-P0-AI-01 |
+| SEC-NEW-05 | Browser and server shared bearer fallbacks, including `NEXT_PUBLIC_*` tokens | WP-P0-SEC-02, OD-04 |
+| SEC-NEW-06 | Web image installs with `--frozen-lockfile=false` and without copying `pnpm-lock.yaml` | WP-P0-CI-01, WP-P0-OPS-01 |
+| SEC-NEW-07 | Deploy ignores health-check failure then prints `DEPLOY_OK`; SSH host verification disabled; secret-bearing temp scripts | WP-P0-OPS-01 |
+
+## 4. Additional findings
 
 | Risk | Evidence | Plan |
 | --- | --- | --- |
 | Custom integration crypto | `secret_crypto.py` HMAC stream cipher, comment “solo/dev”; key falls back to JWT secret or `dev-integrations-secret` | Standard AEAD; dedicated `INTEGRATIONS_SECRET`; dual-read migrate |
-| Rate limit fail-open | `rate_limit.py` returns True on Redis errors | Fail closed on auth and credential endpoints |
+| Rate limit fail-open and spoofable identity | `rate_limit.py` uses raw Authorization/`X-User-Id` and returns True on Redis errors | See SEC-NEW-03; WP-P0-SEC-02 |
 | CSP `unsafe-inline` | `next.config.mjs` | Nonce-based CSP when feasible |
 | Production JWT default in Compose | `AUTH_JWT_SECRET:-change-me` | Prod profile already rejects weak secrets **if** `APP_ENV`/`APP_RUNTIME_PROFILE` is prod |
 | Dead-letter replay | any authenticated owner | acceptable for single-user jobs; add admin later |
@@ -92,18 +108,24 @@ Ordinary users must see sign-in/recovery guidance, not raw bearer errors (spec �
 | No password reset / email verify | auth routes | required before broader beta |
 | Register/login error copy | login reveals whether email exists | consider generic errors later |
 
-## 4. Remediation order
+## 5. Remediation order
 
-1. CI signal (cannot verify later security tests otherwise).
-2. Auth recovery + stable signing secrets (current TestFlight-class failure).
-3. Account-claim lockdown.
-4. Deploy completeness, private DB/Redis, origin consistency.
-5. Storage completeness or explicit local-disk backup.
-6. Canvas policy + AEAD.
-7. Refresh/revoke, password recovery, CSP, rate-limit fail-closed.
-8. AI injection hardening and cost limits before paid usage.
+See [`H_IMPLEMENTATION_TRACKER.md`](H_IMPLEMENTATION_TRACKER.md) sequence 0–13. Summary:
 
-## 5. Production readiness checklist (Phase 0)
+0. Immediate containment assessment of live exposure.
+1. CI signal.
+2. Session recovery.
+3. Account-claim lockdown and token-purpose validation.
+4. Private infrastructure, origin, reproducible deploy.
+5. Secret lifecycle and key separation with credential migration.
+6. Local storage durability and restore drill.
+7. Canvas authorization, AEAD, outbound request validation.
+8. Rate limiting, abuse prevention, browser/native boundaries.
+9. AI isolation and cost controls.
+10. Secure sessions, refresh, revocation.
+11. Independent foundation and release-readiness verification.
+
+## 6. Production readiness checklist (Phase 0)
 
 - [ ] CI `api_tests` and e2e execute
 - [ ] Bearer e2e for login and expired token
@@ -118,7 +140,7 @@ Ordinary users must see sign-in/recovery guidance, not raw bearer errors (spec �
 - [ ] User-facing auth errors are non-raw
 - [ ] Privacy review started (no compliance claims)
 
-## 6. Security test requirements (spec §89)
+## 7. Security test requirements (spec §89)
 
 Cross-user resources/calendar/paths; invalid/expired/revoked tokens; refresh misuse; password recovery; account claiming; unauthorized integrations; prompt injection; upload validation; path traversal (local FS already has a containment check); rate limiting; secret leakage; native bridge authorization; later billing/AI budget bypass; data export; account deletion.
 

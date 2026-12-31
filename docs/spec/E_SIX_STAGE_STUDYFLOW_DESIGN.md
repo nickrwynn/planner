@@ -1,8 +1,9 @@
 # E. Six-stage StudyFlow design
 
 **Master spec:** [`MASTER_SPEC.md`](MASTER_SPEC.md) §§5–10, 51, 77, 88  
-**Requirements:** SF-STG-*, SF-BLD-*, SF-REG-*, SF-CTL-001, SF-GAT-001, SF-UX-004  
-**Baseline:** course-scoped excerpt loop; backend keys `read/highlight_ask/summarize/review`; UI actions comment/sample problem/summarize/flashcards/hide-recall/quiz.
+**Amendments:** [`ADDENDUM_001.md`](ADDENDUM_001.md); OD-13, OD-14  
+**Requirements:** SF-STG-*, SF-BLD-*, SF-REG-*, SF-CTL-001, SF-GAT-001, SF-UX-004, SF-EV-001  
+**Baseline:** course-scoped excerpt loop; backend keys `read/highlight_ask/summarize/review`; UI actions comment/sample problem/summarize/flashcards/hide-recall/quiz. Current `study_flow_steps` uniqueness is `(run_id, step_key)`, which cannot represent duplicate methods.
 
 ## 1. User-facing model
 
@@ -35,6 +36,18 @@ Each method definition (versioned):
 - duration estimate
 - resource/AI/offline flags
 - validation rules
+
+Identity layers must stay distinct:
+
+| Identity | Example |
+| --- | --- |
+| Method type | Quiz |
+| Method version | Quiz v1 |
+| Template method instance | First prerequisite quiz |
+| Runtime activity instance | Acquisition quiz attempt 3 |
+| Assessment attempt | Particular submission |
+
+A user must be able to add multiple quizzes, summaries, or worked examples without identity collisions. The current unique `step_key` per run is insufficient and must be replaced in the M2 schema.
 
 A method instance stores method id+version, stage, order, config, resources, estimated/actual duration, completion, assessment, assistance, attempts, feedback.
 
@@ -109,10 +122,28 @@ All template and run writes go through API with ownership checks. Use updated_at
 
 ## 9. Migration of existing StudyFlows
 
-1. Create a compatibility template that places current default actions into stages (proposed mapping above).
-2. Convert in-progress `studyflow_v2` excerpts into runs without dropping attempt history (`StepRecord`).
-3. Keep old excerpt UI until the new execution UI can open the same resource/page.
-4. Preserve save-to-notes and schedule-on-calendar.
+OD-13: approve the six-stage mapping for **new** compatibility templates. Do not silently reorder in-progress runs.
+
+1. Existing completed runs remain historical records.
+2. Existing in-progress runs continue under their original sequence, or under an explicitly approved migration.
+3. Legacy templates import without silently losing custom configurations.
+4. New templates use the six-stage framework.
+5. Missing historical stages remain unassessed, never marked complete.
+6. Multi-device template conflicts are resolved explicitly; last-write-wins is not acceptable.
+7. Preserve attempt history (`StepRecord`), save-to-notes, and schedule-on-calendar.
+8. Keep the old excerpt UI until the new execution UI can open the same resource/page.
+9. Do not retroactively treat old activities as mastery evidence.
+
+## 9.1 Learning evidence from M2
+
+Basic learning-event capture starts with the six-stage execution engine, not in M5:
+
+- learning event schema
+- method and template version tracking
+- assessment attempts and assistance level
+- active learning duration
+
+Confusion/intervention outcomes and TIC begin in M4. Knowledge graph, probabilistic mastery, and advanced retention remain M5.
 
 ## 10. Tests (spec §88)
 

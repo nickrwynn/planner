@@ -2,8 +2,9 @@
 
 **Baseline:** `9d023630edc930d7c36efb27ffe8c121306d8e6e` (iOS build 22)  
 **Audit date:** 2026-12-31  
+**Amended:** 2026-12-31 per [`ADDENDUM_001.md`](ADDENDUM_001.md) and the adopted independent review  
 **Method:** Read-only inspection of source, migrations, configs, tests, workflows, and infra. Existing docs were treated as claims to verify. `docs/FUNCTIONALITY.md` on PR #1 (`cursor/functionality-writeup-b1c1`) was used as a starting index and then checked against code.  
-**Master spec:** [`MASTER_SPEC.md`](MASTER_SPEC.md)
+**Master spec:** [`MASTER_SPEC.md`](MASTER_SPEC.md) (frozen). Later owner decisions live in the addendum.
 
 This audit does not change application code.
 
@@ -137,7 +138,7 @@ From `apps/api/app/db/base.py` and migrations `0001`–`0025`:
 | Learning Paths | Not present; courses are the root |
 | AI calendar optimizer | Not present |
 | Google/Apple/Outlook calendar | Not present |
-| S3 durable storage | Put/delete stub; content 501; boto3 missing |
+| S3 durable storage | `put_object` and `delete_object` exist in `s3.py`, but `boto3` is not in requirements and content GET returns 501 for `s3://` |
 | pgvector | Feasibility doc only |
 | Persistent PDF annotation layer | Roadmap only; highlights are selection-based |
 | Password recovery / session revoke | Missing |
@@ -223,32 +224,44 @@ WKWebView persistence of the hosted origin’s `localStorage` is expected. The C
 
 ### Proposed fix (do not implement in this run)
 
-Work package `WP-P0-AUTH-01` in the tracker:
+Work packages in the amended tracker:
 
-1. Keep `AUTH_JWT_SECRET` and `INTEGRATIONS_SECRET` stable across deploys; stop regenerating them when `.env` already exists.
-2. On app boot, call `GET /auth/me`. On 401, clear session and show sign-in, not the raw bearer error.
-3. Centralize 401 handling in `api.ts`.
-4. Add refresh tokens or silent re-auth; shorten access-token TTL only after refresh exists.
-5. Replace user-facing `Invalid bearer token` with recovery copy.
-6. Add bearer-mode e2e for expired and wrong-signature tokens.
+1. `WP-P0-AUTH-01`: on app boot, call `GET /auth/me`. Distinguish invalid session from temporary network/server failure. Do not treat every 401 as a StudyFlows logout, including Canvas authorization failures.
+2. `WP-P0-OPS-02`: keep `AUTH_JWT_SECRET` and `INTEGRATIONS_SECRET` stable across deploys; separate signing, OAuth-state, and encryption keys with a credential migration.
+3. `WP-P0-AUTH-03`: refresh, revocation, secure session storage; shorten access-token TTL only after refresh exists and Compose actually propagates TTL.
+4. Replace user-facing `Invalid bearer token` with recovery copy.
+5. Add bearer-mode e2e for expired and wrong-signature tokens in CI-01 / AUTH-01 as scoped.
 
-Until production logs or a redacted token inspection exist, treat secret rotation as the leading hypothesis because the deploy script regenerates secrets and the client never revalidates.
+Three separate issues must stay distinct:
+
+| Issue | Status |
+| --- | --- |
+| Invalid tokens leave the frontend looking signed in | Confirmed from source |
+| Lightsail deployment script regenerates signing secrets | Confirmed from source (`New-AppSecret` every run, then `.env` overwrite) |
+| A secret change caused the specific TestFlight failure | **Not proven** |
+
+Secret rotation remains a plausible causal hypothesis, not a confirmed production trace. Required evidence: last successful login time, token `exp` (redacted), deploy timestamps, key-version history, effective issuer/audience, TestFlight origin, fresh login + `/auth/me`, and a controlled staging redeploy. Do not record raw JWTs or secrets.
+
+`docker-compose.yml` does not pass `AUTH_JWT_TTL_HOURS`, so a deployed TTL override in `.env` would not reach the API container unless Compose is updated.
 
 ## 9. Security and integrity risks (summary)
 
-Detailed in [`I_SECURITY_PRODUCTION_READINESS.md`](I_SECURITY_PRODUCTION_READINESS.md).
+Detailed in [`I_SECURITY_PRODUCTION_READINESS.md`](I_SECURITY_PRODUCTION_READINESS.md). Independent verification of SEC-NEW-01…07 is in §13 of this audit.
 
 1. JWT in `localStorage`, 30-day TTL, no revoke, no 401 recovery.
-2. Account claiming for any `password_hash IS NULL` row.
+2. Account claiming for any `password_hash IS NULL` row, including in bearer/production mode.
 3. Canvas session cookies and unofficial QR/`mobile_verify` client impersonation.
-4. Custom HMAC stream cipher for integration secrets.
-5. Compose publishes Postgres `5432` and Redis `6379`; `pg_hba` is `trust`.
-6. Rate limiter fails open.
+4. Custom HMAC stream cipher for integration secrets; key falls back to the JWT secret.
+5. Compose publishes Postgres `5432` and Redis `6379`; `pg_hba` is `trust`. Actual internet exposure of the live host is unverified.
+6. Rate limiter fails open and keys identity from unauthenticated headers.
 7. CSP allows `'unsafe-inline'` scripts.
-8. S3 incomplete; local disk is the durable store.
-9. Lightsail deploy incomplete and secret-unstable.
+8. S3 write/delete exist but retrieval and `boto3` packaging are incomplete; local disk is the durable store.
+9. Lightsail deploy incomplete, secret-unstable, ignores health-check failure, disables SSH host-key checks.
 10. CI `api_tests` and `e2e` red on baseline SHA.
-11. AI prompts ingest untrusted resource text with a general coding agent.
+11. AI prompts ingest untrusted resource text; Cursor isolation is not demonstrated.
+12. Access-token and OAuth-state JWTs can share a signing key; bearer validation does not require an access-token purpose.
+13. Browser/server shared bearer fallbacks via `NEXT_PUBLIC_*` / `API_BEARER_TOKEN`.
+14. Web Docker build uses `--frozen-lockfile=false` and does not copy `pnpm-lock.yaml`.
 
 ## 10. Reusable components
 
@@ -284,7 +297,30 @@ Keep and evolve:
 
 Treat as historical unless re-verified: `docs/architecture/*` ship-gate files (April 2026), `docs/product/ios-client-readiness.md`, `docs/architecture/worker-queue-evaluation.md`, README route lists, `docs/api/README.md` (omits auth, Canvas, Google, study-flows). `docs/FUNCTIONALITY.md` on PR #1 is largely accurate for this SHA; this audit adds current CI logs, the pytest console-script root cause, and the Playwright/ubuntu26.04 e2e failure.
 
-## 13. Architectural constraints for later work
+## 13. Independent verification of review findings
+
+Verified against baseline `9d02363` source in this amendment pass. No live API exploit was executed.
+
+| ID | Verdict | Evidence |
+| --- | --- | --- |
+| SEC-NEW-01 | **Confirmed as a source-level risk** | Access tokens (`auth_passwords.py`) carry `sub`/`iat`/`exp` and no purpose. Bearer decode (`deps.py`) requires those claims only and does not check purpose, issuer, or audience unless those settings are set. Canvas/Google OAuth state JWTs include `purpose`, `sub`, `iat`, `exp` and fall back to `AUTH_JWT_SECRET` when `INTEGRATIONS_SECRET` is empty (`canvas_oauth.py`, `google_oauth.py`). Compose defaults `INTEGRATIONS_SECRET` to empty. A local claim-rule check showed an OAuth-state JWT satisfies the access-token required claims when the secrets match. OAuth state is not stored as single-use. Full HTTP acceptance against a live user row was not executed in this docs pass. |
+| SEC-NEW-02 | **Confirmed** | `normalize_canvas_base_url` allows `http` and `https` and does not allowlist institutions. `CanvasClient` follows redirects. Pagination follows `Link` next URLs with Canvas credentials. `download_bytes` GETs a caller-supplied URL and forwards Canvas auth headers. |
+| SEC-NEW-03 | **Confirmed; stronger than the original audit** | Rate-limit identity uses raw `Authorization` or `X-User-Id` before authentication. Redis errors fail open. Login/register/AI/ingest share the same generic limiter. |
+| SEC-NEW-04 | **Confirmed as unverified isolation, not as a demonstrated escape** | `llm.py` instructs the agent not to edit files, run shell, or call tools, and sets a separate cwd. That is not evidence of enforced filesystem, tool, network, env, or tenant isolation. No sandbox escape was reproduced here. |
+| SEC-NEW-05 | **Confirmed** | Browser `getApiHeaders` falls back to `NEXT_PUBLIC_API_BEARER_TOKEN` / `NEXT_PUBLIC_DEV_BEARER_TOKEN`. Server path uses `API_BEARER_TOKEN` / `DEV_BEARER_TOKEN`. |
+| SEC-NEW-06 | **Confirmed** | `apps/web/Dockerfile` copies manifests but not `pnpm-lock.yaml` and runs `pnpm install --frozen-lockfile=false`. CI `pnpm install` is also unfrozen. Lockfile currently resolves Playwright 1.59.1. |
+| SEC-NEW-07 | **Confirmed** | Lightsail remote script runs `curl .../backend/health \|\| true` then `echo DEPLOY_OK`. SSH/SCP use `StrictHostKeyChecking=no`. Deploy script containing `__JWT_SECRET__` is copied to `/tmp/studyflows-remote-deploy.sh`. |
+
+Audit corrections accepted:
+
+- S3 is not an empty stub: put/delete are implemented; retrieval and dependency packaging are not.
+- `infra/aws/last-deploy.json` as written by the script stores account, region, instance, IP, CloudFront ids, and public origins. It does **not** store JWT secrets or DB passwords. The original audit overstated that file as secret-bearing. It should still stay out of git because it is environment-specific. The file is not currently gitignored.
+- Secret-bearing temporary deploy scripts and disabled SSH host verification are separate risks.
+- Secret regeneration is confirmed code behavior and is **not** established as the cause of the observed TestFlight failure.
+
+No review finding in SEC-NEW-01…07 or §4.5–4.6 was rejected. Nuance: SEC-NEW-01 is confirmed at the claim/key-sharing level; a live endpoint reproduction is still required in WP-P0-AUTH-02A. SEC-NEW-04 requires isolation verification, not an immediate Cursor replacement.
+
+## 14. Architectural constraints for later work
 
 - Evolve the modular monolith; do not rebuild the stack.
 - `study_flows.course_id` NOT NULL blocks nonacademic paths until Learning Paths exist.

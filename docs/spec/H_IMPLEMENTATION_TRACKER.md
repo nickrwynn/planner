@@ -1,157 +1,229 @@
 # H. Master implementation tracker
 
 **Master spec:** [`MASTER_SPEC.md`](MASTER_SPEC.md) §§75–86, 92–93  
-**Governance:** three-stage planning → implementation/verification → evidence (spec recommendation; owner confirmation pending)  
-**Rule:** no uncontrolled repository-wide implementation. Each WP is a reviewable change.
+**Amendments:** [`ADDENDUM_001.md`](ADDENDUM_001.md)  
+**Governance:** three-stage planning → implementation/verification → evidence for substantial changes  
+**Authorization now:** Stage 1 planning only for `WP-P0-CI-01`. Phase 0 is OPEN. Production is NO_GO.
 
 Priority: `P0` blocks safe development/beta · `P1` flagship value · `P2` later intelligence/commercial.
+
+## Gates
+
+| Gate | Exit |
+| --- | --- |
+| Gate 0A | Required CI jobs execute and pass; harness and commit evidence reliable |
+| Gate 0B | Critical auth, authz, deploy, storage, and integration boundaries resolved **or** affected capabilities disabled |
+| Gate 0C | Secure sessions, recovery, privacy safeguards, AI isolation, abuse controls, monitoring verified |
+
+M0 / Phase 0 completion requires Gate 0C, not merely green CI. Isolated feature development with synthetic data may start after Gate 0B.
 
 ## Milestones
 
 | ID | Milestone | Exit |
 | --- | --- | --- |
-| M0 | Phase 0 foundation | CI green on bearer-capable tests; auth recovery; deploy secrets stable; known P0 risks mitigated or explicitly accepted |
+| M0 | Secure foundation | Gates 0A–0C |
 | M1 | Learning Paths | Academic and nonacademic organization without LMS |
-| M2 | Six-stage StudyFlows | Create, save, execute, modify, reuse customizable six-stage flows |
-| M3 | AI calendar foundation | NL → feasible alternatives → approve → reschedule without manual rebuild |
-| M4 | Initial learning | Meaningful acquisition workflow, not only review |
-| M5 | Learning intelligence | Recommendations respond to competence, difficulty, retention |
-| M6 | Learning + calendar | Shared state feedback loop |
+| M2 | Six-stage StudyFlows | Create, save, execute, modify, reuse customizable six-stage flows; basic learning events captured |
+| M3 | AI calendar foundation | NL → feasible alternatives → approve → scoped reschedule |
+| M4 | Initial learning | Acquisition workflow; confusion/TIC evidence |
+| M5 | Learning intelligence | Graph, learner state, retention, method analytics |
+| M6a | Basic learning + calendar | Stage/session demand after M2 and M3 |
+| M6b | Mastery-aware scheduling | Additionally depends on M5 |
 | M7 | UX / integrations | Independent onboarding of core workflows |
 | M8 | Commercial readiness | Paying users, entitlements, measured cost |
-
-UX, security, testing, accessibility, and docs continue in every milestone.
 
 ## Dependency graph
 
 ```
-M0 (auth, CI, deploy, storage decision)
- ├─► M1 Learning Paths
- │     └─► M2 Six-stage StudyFlows ─► M4 Initial learning ─► M5 Intelligence
- └─► M3 AI calendar
-M2 + M3 ─► M6 integration
-M1–M6 ─► M7 UX/integrations (incremental earlier)
-M0 + measured usage ─► M8 commercial
+Gate 0A (CI)
+  -> Gate 0B (authz, deploy, storage, integrations; disable if unfixed)
+  -> Gate 0C (sessions, privacy, AI isolation, abuse, monitoring)
+Gate 0B -> M1 Learning Paths -> M2 Six-stage + event schema -> M4 -> M5
+Gate 0B -> M3 AI calendar (parallel with M1/M2 after 0B)
+M2 + M3 -> M6a basic integration
+M6a + M5 -> M6b mastery/retention-aware scheduling
+M1–M6 -> M7 (incremental earlier)
+Gate 0C + measured usage -> M8
 ```
+
+**M6 correction:** the previous tracker said both “M2 + M3 → M6” and “WP-P2-INT-02 depends on M3, M5”. Those are different scopes. Basic integration is M6a (M2+M3). Mastery/retention-aware scheduling is M6b (M6a+M5).
+
+## ID reconciliation
+
+| Review name | Tracker ID | Notes |
+| --- | --- | --- |
+| Immediate containment review | `WP-P0-CONTAIN-01` | New; assessment only |
+| WP-P0-CI-01 | `WP-P0-CI-01` | Unchanged |
+| WP-P0-AUTH-01 | `WP-P0-AUTH-01` | Unchanged |
+| WP-P0-AUTH-02A | `WP-P0-AUTH-02A` | Split from retired `WP-P0-AUTH-02` |
+| WP-P0-OPS-01 | `WP-P0-OPS-01` | Expanded acceptance |
+| WP-P0-OPS-02 | `WP-P0-OPS-02` | Split from retired `WP-P0-AUTH-02`; absorbs secret stability formerly in AUTH-02 |
+| WP-P0-STO-01 | `WP-P0-STO-01` | Now local-disk durability + restore; S3 remains disabled |
+| WP-P0-SEC-01 | `WP-P0-SEC-01` | Adds outbound request validation |
+| WP-P0-SEC-02 | `WP-P0-SEC-02` | New |
+| WP-P0-AI-01 | `WP-P0-AI-01` | New |
+| WP-P0-AUTH-03 | `WP-P0-AUTH-03` | Split from retired `WP-P0-AUTH-02` |
+| WP-P0-REL-01 | `WP-P0-REL-01` | New |
+| WP-P1-LP-01 | `WP-P1-LP-01` | NL create moved to `WP-P1-LP-02` |
+| WP-P1-SF-01 | `WP-P1-SF-01` | Includes M2 event schema |
+| WP-P1-CAL-01 | `WP-P1-CAL-01` | Unchanged id |
+
+Retired: `WP-P0-AUTH-02` (do not reopen; work lives in AUTH-02A, OPS-02, AUTH-03).
+
+Later packages retained: `WP-P1-SF-02`, `WP-P1-CAL-02`, `WP-P1-LRN-01`, `WP-P2-INT-01`, `WP-P2-INT-02A` (basic), `WP-P2-INT-02B` (mastery-aware), `WP-P2-UX-01`, `WP-P2-INTG-01`, `WP-P2-COM-01`, `WP-P1-LP-02`.
+
+## Authorized sequence (0–13)
+
+Hard dependencies are listed. After Gate 0A, AUTH/OPS/STO **planning** may overlap; implementation of later P0 packages still needs CI evidence.
+
+| Order | ID | Hard depends | Gate | Safe parallel |
+| --- | --- | --- | --- | --- |
+| 0 | WP-P0-CONTAIN-01 | none | before/alongside 0A | assessment only; may restrict live capabilities |
+| 1 | WP-P0-CI-01 | CONTAIN-01 started | Gate 0A | none for implementation until Stage 1 approved |
+| 2 | WP-P0-AUTH-01 | CI-01 | 0B | planning with OPS/STO |
+| 3 | WP-P0-AUTH-02A | AUTH-01 | 0B | planning with OPS-02 |
+| 4 | WP-P0-OPS-01 | CI-01 | 0B | planning with AUTH |
+| 5 | WP-P0-OPS-02 | OPS-01 preferred | 0B | after CI |
+| 6 | WP-P0-STO-01 | CI-01 | 0B | with OPS |
+| 7 | WP-P0-SEC-01 | AUTH-02A, OPS-02 | 0B | after keys exist |
+| 8 | WP-P0-SEC-02 | CI-01, AUTH-01 | 0B/0C | with AI-01 planning |
+| 9 | WP-P0-AI-01 | CI-01 | 0C | with SEC-02 |
+| 10 | WP-P0-AUTH-03 | AUTH-01, AUTH-02A, OPS-02 | 0C | after key separation |
+| 11 | WP-P0-REL-01 | all P0 above | Gate 0C / M0 | none |
+| 12 | WP-P1-LP-01 | Gate 0B | M1 | synthetic data only until 0C for external users |
+| 13A | WP-P1-SF-01 | LP-01 | M2 | parallel with 13B |
+| 13B | WP-P1-CAL-01 | Gate 0B | M3 | parallel with 13A; LP optional |
 
 ## Work packages
 
-Each package lists the spec §85 fields in compact form. File lists are expected areas, not exclusive.
+### WP-P0-CONTAIN-01 — Immediate production-risk containment assessment
+- **Scope:** Determine whether live Postgres/Redis, secrets, Canvas cookie/QR, or claimable accounts are exposed. Restrict or disable affected production capabilities if exposure is real.
+- **Exclusions:** feature work; full deploy rewrite
+- **Requirements:** SF-PRD-005, SF-SEC-003, SF-OPS-001
+- **Acceptance:** written exposure assessment; containment actions or explicit “not exposed” evidence without secret values
 
-### WP-P0-CI-01 — Restore CI signal
-- **Priority:** P0 · **Milestone:** M0 · **Depends:** none
-- **Objective:** Make `api_tests` import `app`; make e2e install browsers on current GitHub runners; stop treating AUTH_MODE=dev as the only e2e path.
-- **Scope:** CI workflow, pytest pythonpath or `python -m pytest`, Playwright pin/runner OS, add a bearer e2e job or convert e2e.
-- **Exclusions:** feature work
+### WP-P0-CI-01 — CI restoration and bearer test harness
+- **Status:** Stage 1 plan authorized; implementation not authorized
+- **Plan:** [`wp/WP-P0-CI-01_STAGE1_PLAN.md`](wp/WP-P0-CI-01_STAGE1_PLAN.md)
 - **Requirements:** SF-TST-001, SF-GOV-001, SF-SEC-001
-- **Acceptance:** `api_tests` runs the suite; e2e executes Playwright; at least one CI path uses bearer auth
-- **Tests:** CI itself
-- **Rollback:** revert workflow
-- **Evidence:** green CI URL on the fix SHA
+- **Acceptance:** Gate 0A criteria in the Stage 1 plan
 
-### WP-P0-AUTH-01 — Session recovery for Invalid bearer token
-- **Priority:** P0 · **Depends:** WP-P0-CI-01 preferred
-- **Objective:** Signed-in chrome cannot persist after 401; users see sign-in guidance.
-- **Scope:** boot `/auth/me`, central 401 handler, clear storage, replace raw `Invalid bearer token` copy
-- **Exclusions:** full refresh-token redesign if owner splits packages
-- **Requirements:** SF-SEC-001, SF-SEC-002
-- **Files:** `apps/web/lib/api.ts`, `auth.ts`, `app-shell.tsx`, dashboard, Canvas panel
-- **Acceptance:** expired/wrong-signature token returns user to login; Canvas panel does not show raw bearer errors
-- **Tests:** bearer unit + e2e expired token
-- **Security:** reduces stuck-session confusion; XSS still a follow-on
-- **Rollback:** revert client auth handling
+### WP-P0-AUTH-01 — Session validation and recovery
+- **Depends:** CI-01
+- **Scope:** boot `/auth/me`; distinguish invalid session vs network failure; no raw bearer errors; Canvas 401 must not always destroy the StudyFlows session
+- **Requirements:** SF-SEC-001
+- **Acceptance:** expired/invalid/missing token, deleted user, offline startup, concurrent 401s, stale responses after new login
 
-### WP-P0-AUTH-02 — Stable secrets, claim lockdown, token lifetime
-- **Priority:** P0 · **Depends:** WP-P0-AUTH-01
-- **Objective:** Deploys do not invalidate all sessions; passwordless claim cannot take arbitrary accounts; plan refresh/revoke.
-- **Scope:** Lightsail/.env secret reuse; disable or tightly gate register-claim; document TTL; optional refresh tokens if approved
-- **Requirements:** SF-SEC-002, SF-OPS-001
-- **Acceptance:** redeploy keeps JWT secret; register cannot claim a populated user; claim path covered by negative tests
-- **Security:** high
+### WP-P0-AUTH-02A — Account-claim lockdown and token-purpose validation
+- **Depends:** AUTH-01
+- **Scope:** disable production passwordless claim; preserve account data; require access-token purpose; reject OAuth-state tokens at API endpoints; single-use OAuth state
+- **Requirements:** SF-SEC-002
+- **Acceptance:** negative claim tests; OAuth-state token rejected as bearer
 
-### WP-P0-OPS-01 — Deploy completeness and private data ports
-- **Priority:** P0 · **Depends:** none (can parallel AUTH)
-- **Objective:** Reproducible single-node deploy; Postgres/Redis not published in production profile; missing `infra/aws/user-data.sh` restored or script rewritten.
+### WP-P0-OPS-01 — Private infrastructure, reproducible deployment, canonical origin
+- **Depends:** CI-01
 - **Requirements:** SF-SEC-003, SF-OPS-001
-- **Acceptance:** clean clone can follow the documented deploy path; prod compose does not publish 5432/6379; one documented public origin
-- **Rollback:** previous compose/script
+- **Acceptance:** clean init and redeploy; private DB/Redis; authenticated DB; one HTTPS origin; SSH host verification; health checks fail the deploy; rollback verified
 
-### WP-P0-STO-01 — Storage decision
-- **Priority:** P0 for any S3 use; P1 if remaining on local disk with backups
-- **Objective:** Either complete S3 (boto3, content GET, delete, restore) or explicitly keep local disk and backup it.
+### WP-P0-OPS-02 — Stable secrets, separated keys, credential migration
+- **Depends:** OPS-01 preferred
+- **Requirements:** SF-SEC-002, SF-OPS-001
+- **Acceptance:** redeploy does not rotate JWT secret; access/OAuth/encryption keys separated; existing Canvas/Google credentials remain readable after migration
+
+### WP-P0-STO-01 — Local storage durability and restore verification
+- **Depends:** CI-01
 - **Requirements:** SF-OPS-001
-- **Acceptance:** authenticated read/upload/delete/recovery verified for the chosen backend
+- **Acceptance:** DB+file backup restore drill. S3 stays disabled.
 
-### WP-P0-SEC-01 — Canvas credential policy and AEAD
-- **Priority:** P0 review / P1 implement · **Depends:** owner decision on cookie/QR
-- **Objective:** Review session-cookie and QR/`mobile_verify`; prefer OAuth; replace custom crypto with standard AEAD.
+### WP-P0-SEC-01 — Canvas authorization, credential security, outbound validation
+- **Depends:** AUTH-02A, OPS-02
 - **Requirements:** SF-CAN-001, SF-SEC-003
-- **Exclusions:** expanding unofficial auth
-- **Acceptance:** written policy; encryption migration plan that can decrypt existing rows
+- **Acceptance:** QR disabled unless authorized; cookie capture not expanded; HTTPS allowlist; no off-origin credential forwarding; AEAD migration plan
 
-### WP-P1-LP-01 — Learning Path domain
-- **Priority:** P1 · **Milestone:** M1 · **Depends:** M0 recommended
-- **Objective:** Paths, course backfill, nonacademic create, ownership APIs
-- **Requirements:** SF-LP-*, SF-PRD-001, SF-DAT-001
-- **Migration:** [`D_LEARNING_PATH_MIGRATION.md`](D_LEARNING_PATH_MIGRATION.md)
-- **Acceptance:** existing courses intact; “Learn Piano” without Canvas
+### WP-P0-SEC-02 — Rate limiting, abuse prevention, browser/native security
+- **Depends:** CI-01, AUTH-01
+- **Requirements:** SF-SEC-003, SF-SEC-005
+- **Acceptance:** validated identities; fail-closed auth/AI limits; no production shared bearer fallbacks; native bridge tests
 
-### WP-P1-SF-01 — Method registry and six-stage templates
-- **Priority:** P1 · **Milestone:** M2 · **Depends:** WP-P1-LP-01
-- **Requirements:** SF-STG-001, SF-REG-*, SF-BLD-006
-- **Acceptance:** server templates with six stages; existing actions registered
+### WP-P0-AI-01 — AI isolation and cost controls
+- **Depends:** CI-01
+- **Requirements:** SF-SEC-004, SF-AI-001, SF-AI-003
+- **Acceptance:** demonstrated filesystem/tool/network/tenant/cost boundaries, or Cursor disabled for untrusted uploads
 
-### WP-P1-SF-02 — Builder, execution, gates, migration
-- **Priority:** P1 · **Depends:** WP-P1-SF-01
-- **Requirements:** SF-BLD-001 … SF-BLD-005, SF-GAT-001, SF-UX-004, SF-DAT-002
-- **Acceptance:** customize, save, execute, resume; migrate current StudyFlows; accessible non-drag edit
+### WP-P0-AUTH-03 — Secure session lifecycle
+- **Depends:** AUTH-01, AUTH-02A, OPS-02
+- **Requirements:** SF-SEC-002
+- **Acceptance:** refresh rotation, revocation, shortened access TTL after deploy config propagates TTL; secure storage before Gate 0C
 
-### WP-P1-CAL-01 — Scheduling domain and solver
-- **Priority:** P1 · **Milestone:** M3 · **Depends:** M0; LP optional
-- **Requirements:** SF-CAL-006 … SF-CAL-012
-- **Acceptance:** solver+validator tests without LLM; task vs session
+### WP-P0-REL-01 — Foundation and release-readiness verification
+- **Depends:** all P0 packages above
+- **Requirements:** SF-GOV-001, SF-TST-001, SF-OPS-002
+- **Acceptance:** independent evidence pack for Gates 0A–0C
 
-### WP-P1-CAL-02 — NL alternatives, approval, reschedule scopes
-- **Priority:** P1 · **Depends:** WP-P1-CAL-01
-- **Requirements:** SF-CAL-001 … SF-CAL-005, SF-CAL-015, SF-PRD-002
-- **Acceptance:** spec §28 examples produce inspectable alternatives; insertion/local/partial/full regen
+### WP-P1-LP-01 — Learning Path schema and migration
+- **Depends:** Gate 0B
+- **Requirements:** SF-LP-001…004, SF-LP-006, SF-PRD-001, SF-DAT-001, SF-CAN-002
+- **Exclusions:** NL curriculum generation (`WP-P1-LP-02`)
+- **Acceptance:** [`D_LEARNING_PATH_MIGRATION.md`](D_LEARNING_PATH_MIGRATION.md)
+
+### WP-P1-LP-02 — Natural-language Learning Path creation
+- **Depends:** LP-01
+- **Requirements:** SF-LP-005
+
+### WP-P1-SF-01 — Method registry, six-stage templates, M2 event schema
+- **Depends:** LP-01
+- **Requirements:** SF-STG-001, SF-STG-002, SF-REG-001, SF-REG-002, SF-BLD-006, SF-EV-001
+
+### WP-P1-SF-02 — Builder, execution, gates, legacy migration
+- **Depends:** SF-01
+- **Requirements:** SF-BLD-001…005, SF-BLD-007, SF-CTL-001, SF-GAT-001, SF-UX-004, SF-DAT-002, SF-PRD-003
+
+### WP-P1-CAL-01 — Scheduling domain, solver, validator
+- **Depends:** Gate 0B
+- **Requirements:** SF-CAL-006…012
+
+### WP-P1-CAL-02 — NL alternatives, approval, scoped reschedule
+- **Depends:** CAL-01
+- **Requirements:** SF-CAL-001…005, SF-CAL-015, SF-PRD-002
 
 ### WP-P1-LRN-01 — Initial learning methods
-- **Priority:** P1 · **Milestone:** M4 · **Depends:** WP-P1-SF-02
-- **Requirements:** SF-LRN-*, SF-AI-005, SF-PRD-004
-- **Acceptance:** confusion control, prerequisite branch, rubric scoring, assistance levels
+- **Depends:** SF-02
+- **Requirements:** SF-LRN-001…008, SF-AI-004, SF-AI-005, SF-PRD-004, SF-TIC-001
 
-### WP-P2-INT-01 — Event ledger, learner state, retention
-- **Priority:** P2 · **Milestone:** M5 · **Depends:** M2, M4
-- **Requirements:** SF-KG-*, SF-LS-*, SF-EV-*, SF-MS-*, SF-RET-*
+### WP-P2-INT-01 — Graph, learner state, retention, method analytics
+- **Depends:** M2, M4
+- **Requirements:** SF-KG-001, SF-KG-002, SF-LS-001, SF-MS-001, SF-RET-001, SF-ME-001
 
-### WP-P2-INT-02 — Learning-aware scheduling
-- **Priority:** P2 · **Milestone:** M6 · **Depends:** M3, M5
-- **Requirements:** SF-CAL-014, SF-CAL-011
+### WP-P2-INT-02A — Basic learning-to-calendar integration
+- **Depends:** M2, M3
+- **Requirements:** SF-CAL-014
 
-### WP-P2-UX-01 — Dashboard, nav, workspace
-- **Priority:** P1 after M1 starts · **Milestone:** M7
-- **Requirements:** SF-UX-001 … SF-UX-003
-- **Note:** navigation labels need owner confirmation
+### WP-P2-INT-02B — Mastery- and retention-aware scheduling
+- **Depends:** INT-02A, M5
+- **Requirements:** SF-CAL-011, SF-CAL-014
 
-### WP-P2-INTG-01 — Canvas/syllabus/calendars/offline notes
-- **Priority:** P2 · **Depends:** owner Canvas policy, M1
-- **Requirements:** SF-CAN-*, SF-SYL-001, SF-CAL-013, SF-UX-005
+### WP-P2-UX-01 — Dashboard, nav, workspace, accessibility
+- **Depends:** M1 started
+- **Requirements:** SF-UX-001, SF-UX-002, SF-UX-003, SF-UX-006
 
-### WP-P2-COM-01 — Billing, entitlements, privacy ops
-- **Priority:** P2 · **Milestone:** M8
-- **Requirements:** SF-COM-001, SF-SEC-005, SF-AI-002
+### WP-P2-INTG-01 — Canvas/syllabus/calendars/notes
+- **Depends:** SEC-01, M1
+- **Requirements:** SF-CAN-001, SF-SYL-001, SF-CAL-013, SF-UX-005, SF-GRD-001, SF-RES-001, SF-SRC-001
 
-## Suggested first packages (pending owner approval)
+### WP-P2-COM-01 — Billing, entitlements, usage accounting
+- **Depends:** Gate 0C, measured cost
+- **Requirements:** SF-COM-001, SF-AI-002
+- **Note:** prices remain hypotheses in ADDENDUM_001
 
-1. WP-P0-CI-01  
-2. WP-P0-AUTH-01  
-3. WP-P0-AUTH-02  
-4. WP-P0-OPS-01  
-5. WP-P1-LP-01 (after M0 decisions)
+## Cross-cutting controls
 
-See [`OWNER_DECISIONS.md`](OWNER_DECISIONS.md).
+| Control | Requirements | Owner |
+| --- | --- | --- |
+| XC-GOV | SF-GOV-001, SF-GOV-002, SF-DEF-001, SF-ARC-001, SF-API-001, SF-PRD-006 | Every WP; REL-01 verifies |
+| XC-SEC | SF-PRD-005 | CONTAIN-01 through REL-01 |
+| XC-A11Y | SF-UX-006, SF-BLD-003 | Any user-facing WP |
+| XC-OBS | SF-OPS-002 | REL-01 and later ops |
 
-## Verification requirements
+## Verification
 
-No WP is done without recorded test evidence (spec §86). Do not claim unexecuted tests passed. Production-mode auth tests are required before beta expansion (spec §89).
+No WP is done without recorded test evidence. Do not claim unexecuted tests passed. Do not mark requirements implemented because they appear in architecture docs. Full mapping: [`B_PRD_TRACEABILITY.md`](B_PRD_TRACEABILITY.md).

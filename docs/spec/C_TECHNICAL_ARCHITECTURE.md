@@ -1,8 +1,9 @@
 # C. Master technical architecture
 
 **Master spec:** [`MASTER_SPEC.md`](MASTER_SPEC.md) §§59–62, 41–44, 91  
+**Amendments:** [`ADDENDUM_001.md`](ADDENDUM_001.md)  
 **Baseline:** `9d02363`  
-**Proposed architecture decision:** modular monolith (spec recommendation; owner confirmation in [`OWNER_DECISIONS.md`](OWNER_DECISIONS.md))
+**Architecture decision:** modular monolith — owner-approved with amendments
 
 ## 1. Target shape
 
@@ -84,19 +85,29 @@ Keep Postgres-claimed jobs. New job types later: syllabus extract, schedule gene
 ## 5. Security boundaries
 
 ```
-[Untrusted] uploads, Canvas HTML, notes, LLM output, NL calendar text
+[Untrusted] uploads, Canvas HTML, notes, LLM output, NL calendar text, OAuth callbacks
      |
      v
-[API authz] user_id on every owned row
+[API authn] access token with explicit purpose; OAuth state is not an access token
+[API authz] user_id on every owned row; no shared production bearer identity
      |
-     +--> [AI] retrieved chunks + allowlisted tools only
-     +--> [Integrations] encrypted tokens; official OAuth preferred
+     +--> [AI] retrieved chunks + enforced tool/filesystem/network/tenant/cost limits
+     +--> [Integrations] allowlisted HTTPS destinations; credentials not forwarded off-origin
      +--> [Storage] local now; S3 only when read path works
-[DB/Redis] private network only
+[DB/Redis] private network, authenticated DB roles
 [iOS] remote WebView = full app origin; native plugins least privilege
 ```
 
-Auth target: short-lived access token + refresh/session revoke. Until then, boot-time `/auth/me` is mandatory.
+Trust-boundary rules:
+
+- Access-token signing, OAuth-state authentication, and integration encryption use separate keys.
+- Access tokens require an explicit purpose claim. OAuth state is single-use, expiring, and rejected at protected API endpoints.
+- Every user-facing private-data request is authenticated as the requesting user. Shared `NEXT_PUBLIC_*` or server bearer fallbacks are prohibited in production.
+- Canvas/Google outbound calls use HTTPS in production, destination allowlists, redirect checks, and no credential forwarding to unauthorized origins.
+- Rate-limit identity is taken from authenticated user or trusted network signals, not spoofable headers alone. Auth and AI endpoints fail closed if the limiter is unavailable.
+- Cursor remains an adapter only after isolation and cost controls are demonstrated.
+
+Auth target: short-lived access token + refresh/session revoke + secure storage before Gate 0C. Until then, boot-time `/auth/me` is mandatory, and `localStorage` is a temporary controlled-remediation exception only.
 
 ## 6. AI architecture
 

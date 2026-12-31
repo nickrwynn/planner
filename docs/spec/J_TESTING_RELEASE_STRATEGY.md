@@ -1,9 +1,10 @@
 # J. Testing and release strategy
 
 **Master spec:** [`MASTER_SPEC.md`](MASTER_SPEC.md) §§86–90, 68  
+**Amendments:** [`ADDENDUM_001.md`](ADDENDUM_001.md)  
 **Baseline CI:** red on `api_tests` and `e2e` at `9d02363`
 
-Do not fabricate test evidence. Record command, SHA, and result.
+Do not fabricate test evidence. Record command, environment, test counts, results, and candidate SHA. A requirement is not implemented merely because it is documented. Passing tests, production-equivalent configuration, and verified recovery are required.
 
 ## 1. Current automated verification
 
@@ -28,7 +29,10 @@ Do not fabricate test evidence. Record command, SHA, and result.
 - web lint/typecheck/build
 - worker smoke
 - Playwright on a supported runner image
-- **bearer-mode** e2e: register/login, `/auth/me`, expired token, logout
+- frozen dependency installation
+- **development-mode** e2e preserved
+- **separate production-equivalent bearer** e2e: register, login, protected access, unauthorized rejection
+- frontend and API authentication modes must match in each test environment
 
 ### 2.2 Per work package
 
@@ -52,11 +56,11 @@ iPad beta checklists in `docs/product/` may be reused after updating stale claim
 
 ## 4. Beta acceptance
 
-Private beta only after M0:
+External beta only after Gate 0C. Isolated feature work with synthetic data may start after Gate 0B. Private-owner testing still requires:
 
 - User can sign in, recover from invalid session, and use existing study/calendar features
 - No raw `Invalid bearer token` on dashboard
-- Backups exist
+- Database **and** file restore has been drilled, not merely backup creation
 - Owner accepts residual Canvas credential risk or OAuth is the default
 
 Later betas follow spec §73 as hypotheses (10/30/100 users), not commitments.
@@ -80,9 +84,12 @@ Required before calling a release:
 3. Migration upgrade on a copy of production-like data
 4. Health check
 5. Rollback command: previous images + alembic downgrade **only if** the WP documented a safe downgrade; otherwise roll forward
-6. iOS: previous TestFlight build remains installable; server APIs stay compatible with build 22 until a forced client update
+6. Health/readiness, authentication, and resource access verified
+7. Deployed version matches the approved candidate
+8. Failed health checks fail the deploy; `DEPLOY_OK` is not printed on ignored errors
+9. iOS: previous TestFlight build remains installable; server APIs stay compatible with build 22 until a forced client update
 
-Single-node rollback is “redeploy previous git SHA with the **same** `.env` secrets”. Secret regeneration is not a rollback strategy.
+Single-node rollback is “redeploy previous git SHA with the **same** `.env` secrets”. Secret regeneration is not a rollback strategy. Incomplete or unverified capabilities stay disabled by default.
 
 ## 7. Performance baselines (spec §90)
 

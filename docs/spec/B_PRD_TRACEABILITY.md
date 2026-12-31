@@ -1,8 +1,12 @@
 # B. Master product requirements and traceability
 
-**Master spec:** [`MASTER_SPEC.md`](MASTER_SPEC.md)  
+**Master spec:** [`MASTER_SPEC.md`](MASTER_SPEC.md) (frozen)  
+**Amendments:** [`ADDENDUM_001.md`](ADDENDUM_001.md)  
 **Baseline:** `9d02363` / iOS build 22  
-**Status values:** `implemented` · `partial` · `missing` · `conflict` · `deferred`
+**Status values:** `open` · `cleared` · `blocked` · `deferred`  
+**Implementation status of current product:** `implemented` · `partial` · `missing` · `conflict`
+
+A requirement is not cleared because it is documented. Implementation commit and verification evidence stay empty until a work package produces them.
 
 Requirement IDs are stable. Later work packages must cite these IDs. Spec section numbers are the source of truth for wording.
 
@@ -160,9 +164,105 @@ Non-negotiables from spec §93 are marked **NN**.
 | SF-TST-001 | 87–89 | Scheduling, learning, and security test requirements; production-mode auth e2e | missing | 0–8 |
 | SF-DEF-001 | 91 | Do not prematurely add K8s, graph DB, vector DB, multi-agent, etc. | currently respected | all |
 
-## Traceability to work packages
+## Requirement → package → acceptance → test
 
-See [`H_IMPLEMENTATION_TRACKER.md`](H_IMPLEMENTATION_TRACKER.md). Every WP lists requirement IDs.
+All 89 IDs are mapped. Status remains `open` until evidence exists. `XC-*` means a cross-cutting control in the tracker.
+
+| ID | Priority | Milestone | Work package / control | Acceptance ID | Test ID | Status |
+| --- | --- | --- | --- | --- | --- | --- |
+| SF-GOV-001 | P0 | 0 | XC-GOV / WP-P0-REL-01 | AC-GOV-001 | T-GOV-001 | open |
+| SF-GOV-002 | P0 | 0 | XC-GOV / OWNER_DECISIONS | AC-GOV-002 | T-GOV-002 | open |
+| SF-PRD-001 | P1 | 1 | WP-P1-LP-01 | AC-LP-001 | T-LP-001 | open |
+| SF-PRD-002 | P1 | 3, 4 | WP-P1-CAL-02, WP-P1-LRN-01 | AC-PRD-002 | T-PRD-002 | open |
+| SF-PRD-003 | P1 | 2–6 | WP-P1-SF-02, WP-P1-CAL-02 | AC-PRD-003 | T-PRD-003 | open |
+| SF-PRD-004 | P1 | 4, 5 | WP-P1-LRN-01, WP-P2-INT-01 | AC-PRD-004 | T-PRD-004 | open |
+| SF-PRD-005 | P0 | 0 | XC-SEC | AC-SEC-000 | T-SEC-000 | open |
+| SF-PRD-006 | P0 | all | XC-GOV | AC-GOV-006 | T-GOV-006 | open |
+| SF-LP-001 | P1 | 1 | WP-P1-LP-01 | AC-LP-001 | T-LP-001 | open |
+| SF-LP-002 | P1 | 1 | WP-P1-LP-01 | AC-LP-002 | T-LP-002 | open |
+| SF-LP-003 | P1 | 1, 7 | WP-P1-LP-01, WP-P2-INTG-01 | AC-LP-003 | T-LP-003 | open |
+| SF-LP-004 | P1 | 1, 5 | WP-P1-LP-01, WP-P2-INT-01 | AC-LP-004 | T-LP-004 | open |
+| SF-LP-005 | P1 | 1 | WP-P1-LP-02 | AC-LP-005 | T-LP-005 | open |
+| SF-LP-006 | P1 | 1 | WP-P1-LP-01 | AC-LP-006 | T-LP-006 | open |
+| SF-STG-001 | P1 | 2 | WP-P1-SF-01 | AC-SF-001 | T-SF-001 | open |
+| SF-STG-002 | P1 | 2, 5 | WP-P1-SF-01 | AC-SF-002 | T-SF-002 | open |
+| SF-BLD-001 | P1 | 2 | WP-P1-SF-02 | AC-BLD-001 | T-BLD-001 | open |
+| SF-BLD-002 | P1 | 2 | WP-P1-SF-02 | AC-BLD-002 | T-BLD-002 | open |
+| SF-BLD-003 | P1 | 2, 7 | WP-P1-SF-02, XC-A11Y | AC-BLD-003 | T-BLD-003 | open |
+| SF-BLD-004 | P1 | 2 | WP-P1-SF-02 | AC-BLD-004 | T-BLD-004 | open |
+| SF-BLD-005 | P1 | 2 | WP-P1-SF-02 | AC-BLD-005 | T-BLD-005 | open |
+| SF-BLD-006 | P1 | 2 | WP-P1-SF-01 | AC-BLD-006 | T-BLD-006 | open |
+| SF-BLD-007 | P1 | 2 | WP-P1-SF-02 | AC-BLD-007 | T-BLD-007 | open |
+| SF-REG-001 | P1 | 2 | WP-P1-SF-01 | AC-REG-001 | T-REG-001 | open |
+| SF-REG-002 | P1 | 2 | WP-P1-SF-01 | AC-REG-002 | T-REG-002 | open |
+| SF-CTL-001 | P1 | 2, 5 | WP-P1-SF-02 | AC-CTL-001 | T-CTL-001 | open |
+| SF-GAT-001 | P1 | 2, 4 | WP-P1-SF-02 | AC-GAT-001 | T-GAT-001 | open |
+| SF-LRN-001 | P1 | 4 | WP-P1-LRN-01 | AC-LRN-001 | T-LRN-001 | open |
+| SF-LRN-002 | P1 | 4 | WP-P1-LRN-01 | AC-LRN-002 | T-LRN-002 | open |
+| SF-LRN-003 | P1 | 4 | WP-P1-LRN-01 | AC-LRN-003 | T-LRN-003 | open |
+| SF-LRN-004 | P1 | 4 | WP-P1-LRN-01 | AC-LRN-004 | T-LRN-004 | open |
+| SF-LRN-005 | P1 | 4 | WP-P1-LRN-01 | AC-LRN-005 | T-LRN-005 | open |
+| SF-LRN-006 | P1 | 4 | WP-P1-LRN-01 | AC-LRN-006 | T-LRN-006 | open |
+| SF-LRN-007 | P1 | 4 | WP-P1-LRN-01 | AC-LRN-007 | T-LRN-007 | open |
+| SF-LRN-008 | P1 | 4, 5 | WP-P1-LRN-01 | AC-LRN-008 | T-LRN-008 | open |
+| SF-KG-001 | P2 | 5 | WP-P2-INT-01 | AC-KG-001 | T-KG-001 | open |
+| SF-KG-002 | P2 | 5 | WP-P2-INT-01 | AC-KG-002 | T-KG-002 | open |
+| SF-LS-001 | P2 | 5 | WP-P2-INT-01 | AC-LS-001 | T-LS-001 | open |
+| SF-EV-001 | P1 | 2 | WP-P1-SF-01 | AC-EV-001 | T-EV-001 | open |
+| SF-MS-001 | P2 | 5 | WP-P2-INT-01 | AC-MS-001 | T-MS-001 | open |
+| SF-RET-001 | P2 | 5 | WP-P2-INT-01 | AC-RET-001 | T-RET-001 | open |
+| SF-TIC-001 | P1 | 4 | WP-P1-LRN-01 | AC-TIC-001 | T-TIC-001 | open |
+| SF-ME-001 | P2 | 5 | WP-P2-INT-01 | AC-ME-001 | T-ME-001 | open |
+| SF-CAL-001 | P1 | 3 | WP-P1-CAL-02 | AC-CAL-001 | T-CAL-001 | open |
+| SF-CAL-002 | P1 | 3 | WP-P1-CAL-02 | AC-CAL-002 | T-CAL-002 | open |
+| SF-CAL-003 | P1 | 3 | WP-P1-CAL-02 | AC-CAL-003 | T-CAL-003 | open |
+| SF-CAL-004 | P1 | 3 | WP-P1-CAL-02 | AC-CAL-004 | T-CAL-004 | open |
+| SF-CAL-005 | P1 | 3 | WP-P1-CAL-02 | AC-CAL-005 | T-CAL-005 | open |
+| SF-CAL-006 | P1 | 3 | WP-P1-CAL-01 | AC-CAL-006 | T-CAL-006 | open |
+| SF-CAL-007 | P1 | 3 | WP-P1-CAL-01 | AC-CAL-007 | T-CAL-007 | open |
+| SF-CAL-008 | P1 | 3 | WP-P1-CAL-01 | AC-CAL-008 | T-CAL-008 | open |
+| SF-CAL-009 | P1 | 3 | WP-P1-CAL-01 | AC-CAL-009 | T-CAL-009 | open |
+| SF-CAL-010 | P1 | 3 | WP-P1-CAL-01 | AC-CAL-010 | T-CAL-010 | open |
+| SF-CAL-011 | P2 | 6 | WP-P2-INT-02B | AC-CAL-011 | T-CAL-011 | open |
+| SF-CAL-012 | P1 | 3 | WP-P1-CAL-01 | AC-CAL-012 | T-CAL-012 | open |
+| SF-CAL-013 | P2 | 7 | WP-P2-INTG-01 | AC-CAL-013 | T-CAL-013 | open |
+| SF-CAL-014 | P1 | 6 | WP-P2-INT-02A, WP-P2-INT-02B | AC-CAL-014 | T-CAL-014 | open |
+| SF-CAL-015 | P1 | 3, 7 | WP-P1-CAL-02 | AC-CAL-015 | T-CAL-015 | open |
+| SF-AI-001 | P0 | 0–8 | WP-P0-AI-01 | AC-AI-001 | T-AI-001 | open |
+| SF-AI-002 | P2 | 8 | WP-P2-COM-01 | AC-AI-002 | T-AI-002 | open |
+| SF-AI-003 | P0 | 0, 4 | WP-P0-AI-01, WP-P1-LRN-01 | AC-AI-003 | T-AI-003 | open |
+| SF-AI-004 | P1 | 4 | WP-P1-LRN-01 | AC-AI-004 | T-AI-004 | open |
+| SF-AI-005 | P1 | 4 | WP-P1-LRN-01 | AC-AI-005 | T-AI-005 | open |
+| SF-UX-001 | P2 | 7 | WP-P2-UX-01 | AC-UX-001 | T-UX-001 | open |
+| SF-UX-002 | P2 | 7 | WP-P2-UX-01 | AC-UX-002 | T-UX-002 | open |
+| SF-UX-003 | P2 | 7 | WP-P2-UX-01 | AC-UX-003 | T-UX-003 | open |
+| SF-UX-004 | P1 | 2, 7 | WP-P1-SF-02 | AC-UX-004 | T-UX-004 | open |
+| SF-UX-005 | P2 | 7 | WP-P2-INTG-01 | AC-UX-005 | T-UX-005 | open |
+| SF-UX-006 | P1 | 7 | WP-P2-UX-01, XC-A11Y | AC-UX-006 | T-UX-006 | open |
+| SF-CAN-001 | P0 | 0, 7 | WP-P0-SEC-01, WP-P2-INTG-01 | AC-CAN-001 | T-CAN-001 | open |
+| SF-CAN-002 | P1 | 1 | WP-P1-LP-01 | AC-CAN-002 | T-CAN-002 | open |
+| SF-SYL-001 | P2 | 7 | WP-P2-INTG-01 | AC-SYL-001 | T-SYL-001 | open |
+| SF-GRD-001 | P2 | 7 | WP-P2-INTG-01 | AC-GRD-001 | T-GRD-001 | open |
+| SF-RES-001 | P2 | 7 | WP-P2-INTG-01 | AC-RES-001 | T-RES-001 | open |
+| SF-SRC-001 | P2 | 5, 7 | WP-P2-INTG-01 | AC-SRC-001 | T-SRC-001 | open |
+| SF-ARC-001 | P0 | all | XC-GOV | AC-ARC-001 | T-ARC-001 | open |
+| SF-DAT-001 | P1 | 1–6 | WP-P1-LP-01 | AC-DAT-001 | T-DAT-001 | open |
+| SF-DAT-002 | P1 | 1–3 | WP-P1-SF-02, WP-P1-CAL-01 | AC-DAT-002 | T-DAT-002 | open |
+| SF-API-001 | P0 | all | XC-GOV | AC-API-001 | T-API-001 | open |
+| SF-SEC-001 | P0 | 0 | WP-P0-CI-01, WP-P0-AUTH-01 | AC-SEC-001 | T-SEC-001 | open |
+| SF-SEC-002 | P0 | 0 | WP-P0-AUTH-02A, WP-P0-AUTH-03, WP-P0-OPS-02 | AC-SEC-002 | T-SEC-002 | open |
+| SF-SEC-003 | P0 | 0 | WP-P0-OPS-01, WP-P0-SEC-01, WP-P0-SEC-02 | AC-SEC-003 | T-SEC-003 | open |
+| SF-SEC-004 | P0 | 0 | WP-P0-AI-01 | AC-SEC-004 | T-SEC-004 | open |
+| SF-SEC-005 | P0 | 0, 8 | WP-P0-SEC-02, WP-P2-COM-01 | AC-SEC-005 | T-SEC-005 | open |
+| SF-OPS-001 | P0 | 0 | WP-P0-OPS-01, WP-P0-OPS-02, WP-P0-STO-01 | AC-OPS-001 | T-OPS-001 | open |
+| SF-OPS-002 | P0 | 0, 8 | XC-OBS / WP-P0-REL-01 | AC-OPS-002 | T-OPS-002 | open |
+| SF-COM-001 | P2 | 8 | WP-P2-COM-01 | AC-COM-001 | T-COM-001 | open |
+| SF-TST-001 | P0 | 0–8 | WP-P0-CI-01, XC-GOV | AC-TST-001 | T-TST-001 | open |
+| SF-DEF-001 | P0 | all | XC-GOV | AC-DEF-001 | T-DEF-001 | open |
+
+The 21 previously unmapped IDs were: SF-GOV-002, SF-PRD-003, SF-PRD-005, SF-PRD-006, SF-STG-002, SF-BLD-007, SF-CTL-001, SF-TIC-001, SF-ME-001, SF-AI-001, SF-AI-003, SF-AI-004, SF-UX-006, SF-GRD-001, SF-RES-001, SF-SRC-001, SF-ARC-001, SF-API-001, SF-SEC-004, SF-OPS-002, SF-DEF-001. They are included above.
+
+Implementation commit and verification evidence columns remain empty until Stage 2/3 of the responsible package.
 
 ## Contradictions (existing product vs spec)
 
