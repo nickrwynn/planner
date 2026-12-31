@@ -93,6 +93,11 @@ def test_backup_restore_scripts_reset_schema_and_avoid_compose_hostname():
     assert "DROP SCHEMA IF EXISTS public CASCADE" in restore
     assert restore.index("database restore failed") < restore.index('replace_uploads "$STAGING"')
     assert "tar -C \"$UPLOADS\"" not in restore
+    assert "PGPASSWORD=" in backup
+    assert "PGPASSWORD=" in restore
+    assert "restore-prev" in restore
+    assert "host backups" in backup
+    assert "host restores" in restore
 
 
 def test_default_storage_backend_remains_local():

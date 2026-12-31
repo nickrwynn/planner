@@ -21,6 +21,21 @@ compose_db_host() {
   [[ "$url" == *"@postgres:"* || "$url" == *"@postgres/"* || "$url" == *"@postgres" ]]
 }
 
+read_env_value() {
+  local key="$1"
+  local file="$2"
+  awk -F= -v k="$key" '$1 == k { sub(/^[^=]+=/, ""); print; exit }' "$file"
+}
+
+load_db_password() {
+  if [ -z "${POSTGRES_PASSWORD:-}" ] && [ -f "$ROOT/.env" ]; then
+    POSTGRES_PASSWORD="$(read_env_value POSTGRES_PASSWORD "$ROOT/.env")"
+  fi
+  if [ -z "${POSTGRES_PASSWORD:-}" ] && [ -n "${DATABASE_URL:-}" ]; then
+    POSTGRES_PASSWORD="$(printf '%s' "$(libpq_url "$DATABASE_URL")" | sed -n 's#.*://[^:]*:\([^@]*\)@.*#\1#p')"
+  fi
+}
+
 compose_cmd() {
   compose=(docker compose --env-file "$ROOT/.env")
   if [ ! -f "$ROOT/.env" ]; then
@@ -42,14 +57,18 @@ fi
 
 if [ "$FILES_ONLY" != "1" ]; then
   dumped=0
-  if command -v pg_dump >/dev/null 2>&1 && [ -n "${DATABASE_URL:-}" ] && ! compose_db_host; then
-    if pg_dump "$(libpq_url "$DATABASE_URL")" > "$DEST/postgres.sql"; then
-      dumped=1
+  if [ -n "${DATABASE_URL:-}" ] && ! compose_db_host; then
+    if ! command -v pg_dump >/dev/null 2>&1; then
+      echo "pg_dump is required for DATABASE_URL host backups" >&2
+      exit 1
     fi
-  fi
-  if [ "$dumped" -ne 1 ] && command -v docker >/dev/null 2>&1; then
+    pg_dump "$(libpq_url "$DATABASE_URL")" > "$DEST/postgres.sql"
+    dumped=1
+  elif command -v docker >/dev/null 2>&1; then
+    load_db_password
     compose_cmd
-    "${compose[@]}" exec -T postgres pg_dump -U "${POSTGRES_USER:-planner}" "${POSTGRES_DB:-planner}" > "$DEST/postgres.sql"
+    "${compose[@]}" exec -T -e "PGPASSWORD=${POSTGRES_PASSWORD:-planner}" postgres \
+      pg_dump -U "${POSTGRES_USER:-planner}" "${POSTGRES_DB:-planner}" > "$DEST/postgres.sql"
     dumped=1
   fi
   if [ "$dumped" -ne 1 ] || [ ! -s "$DEST/postgres.sql" ]; then

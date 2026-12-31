@@ -28,6 +28,8 @@ def _classify_index_error(exc: Exception) -> str:
         return "ocr_parse_error"
     if isinstance(exc, PdfParseError):
         return exc.code
+    if "cannot read storage object" in msg or "storage" in msg:
+        return "storage_read_error"
     if "pdf" in msg:
         return "pdf_parse_error"
     if "unsupported" in msg or "mime" in msg:

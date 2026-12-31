@@ -20,6 +20,21 @@ compose_db_host() {
   [[ "$url" == *"@postgres:"* || "$url" == *"@postgres/"* || "$url" == *"@postgres" ]]
 }
 
+read_env_value() {
+  local key="$1"
+  local file="$2"
+  awk -F= -v k="$key" '$1 == k { sub(/^[^=]+=/, ""); print; exit }' "$file"
+}
+
+load_db_password() {
+  if [ -z "${POSTGRES_PASSWORD:-}" ] && [ -f "$ROOT/.env" ]; then
+    POSTGRES_PASSWORD="$(read_env_value POSTGRES_PASSWORD "$ROOT/.env")"
+  fi
+  if [ -z "${POSTGRES_PASSWORD:-}" ] && [ -n "${DATABASE_URL:-}" ]; then
+    POSTGRES_PASSWORD="$(printf '%s' "$(libpq_url "$DATABASE_URL")" | sed -n 's#.*://[^:]*:\([^@]*\)@.*#\1#p')"
+  fi
+}
+
 compose_cmd() {
   compose=(docker compose --env-file "$ROOT/.env")
   if [ ! -f "$ROOT/.env" ]; then
@@ -39,11 +54,28 @@ reset_schema_sql() {
 
 replace_uploads() {
   local staging="$1"
-  mkdir -p "$UPLOADS"
-  find "$UPLOADS" -mindepth 1 -maxdepth 1 -exec rm -rf {} +
+  local parent previous incoming
+  parent="$(dirname "$UPLOADS")"
+  mkdir -p "$parent"
+  previous="${UPLOADS}.restore-prev"
+  incoming="${UPLOADS}.restore-new"
+  rm -rf "$previous" "$incoming"
+  mkdir -p "$incoming"
   if [ -n "$(find "$staging" -mindepth 1 -maxdepth 1 2>/dev/null)" ]; then
-    cp -a "$staging"/. "$UPLOADS"/
+    cp -a "$staging"/. "$incoming"/
   fi
+  if [ -d "$UPLOADS" ]; then
+    mv "$UPLOADS" "$previous"
+  fi
+  if ! mv "$incoming" "$UPLOADS"; then
+    rm -rf "$UPLOADS"
+    if [ -d "$previous" ]; then
+      mv "$previous" "$UPLOADS"
+    fi
+    echo "upload restore failed" >&2
+    exit 1
+  fi
+  rm -rf "$previous"
 }
 
 if [ -z "$SRC" ] || [ ! -d "$SRC" ]; then
@@ -68,16 +100,20 @@ if [ "$FILES_ONLY" != "1" ]; then
     exit 1
   fi
   restored=0
-  if command -v psql >/dev/null 2>&1 && [ -n "${DATABASE_URL:-}" ] && ! compose_db_host; then
-    if { printf '%s\n' "$(reset_schema_sql)"; cat "$SRC/postgres.sql"; } \
-      | psql -v ON_ERROR_STOP=1 --single-transaction "$(libpq_url "$DATABASE_URL")"; then
-      restored=1
+  if [ -n "${DATABASE_URL:-}" ] && ! compose_db_host; then
+    if ! command -v psql >/dev/null 2>&1; then
+      echo "psql is required for DATABASE_URL host restores" >&2
+      exit 1
     fi
-  fi
-  if [ "$restored" -ne 1 ] && command -v docker >/dev/null 2>&1; then
+    { printf '%s\n' "$(reset_schema_sql)"; cat "$SRC/postgres.sql"; } \
+      | psql -v ON_ERROR_STOP=1 --single-transaction "$(libpq_url "$DATABASE_URL")"
+    restored=1
+  elif command -v docker >/dev/null 2>&1; then
+    load_db_password
     compose_cmd
     { printf '%s\n' "$(reset_schema_sql)"; cat "$SRC/postgres.sql"; } \
-      | "${compose[@]}" exec -T postgres psql -v ON_ERROR_STOP=1 --single-transaction -U "${POSTGRES_USER:-planner}" "${POSTGRES_DB:-planner}"
+      | "${compose[@]}" exec -T -e "PGPASSWORD=${POSTGRES_PASSWORD:-planner}" postgres \
+        psql -v ON_ERROR_STOP=1 --single-transaction -U "${POSTGRES_USER:-planner}" "${POSTGRES_DB:-planner}"
     restored=1
   fi
   if [ "$restored" -ne 1 ]; then
