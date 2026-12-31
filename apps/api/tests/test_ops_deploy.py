@@ -131,3 +131,18 @@ def test_rollback_keeps_existing_env_and_health_gate():
 def test_last_deploy_json_is_gitignored():
     gitignore = _read(".gitignore")
     assert "infra/aws/last-deploy.json" in gitignore
+
+
+def test_decrypt_falls_back_to_jwt_secret_after_integrations_secret_changes(monkeypatch):
+    from app.core.config import get_settings
+    from app.services.secret_crypto import decrypt_secret, encrypt_secret
+
+    monkeypatch.setenv("INTEGRATIONS_SECRET", "")
+    monkeypatch.setenv("AUTH_JWT_SECRET", "jwt-secret-aaaaaaaaaaaaaaaaaaaaaaaa")
+    get_settings.cache_clear()
+    token = encrypt_secret("legacy-canvas-token")
+
+    monkeypatch.setenv("INTEGRATIONS_SECRET", "integrations-secret-bbbbbbbbbbbbbbbb")
+    get_settings.cache_clear()
+    assert decrypt_secret(token) == "legacy-canvas-token"
+    get_settings.cache_clear()
