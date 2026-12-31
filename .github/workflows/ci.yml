@@ -6,7 +6,7 @@ on:
 
 jobs:
   migrations:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -22,7 +22,7 @@ jobs:
           docker compose --env-file env.example down -v
 
   web_lint:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -38,8 +38,13 @@ jobs:
           node-version: 20
           cache: pnpm
 
+      - name: Record Node version
+        run: |
+          node -v
+          pnpm -v
+
       - name: Install deps
-        run: pnpm install
+        run: pnpm install --frozen-lockfile
 
       - name: Lint
         run: pnpm lint
@@ -51,7 +56,7 @@ jobs:
         run: pnpm --filter @planner/web build
 
   api_tests:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -69,16 +74,29 @@ jobs:
       - name: Check web/API contract drift
         run: python scripts/check_web_api_contracts.py
 
+      - name: Collect API tests
+        run: |
+          set -euo pipefail
+          COLLECT=$(python -m pytest --collect-only -q)
+          echo "$COLLECT"
+          COUNT=$(printf '%s\n' "$COLLECT" | sed -n 's/^\([0-9][0-9]*\) tests\? collected.*/\1/p' | tail -n1)
+          echo "api_collected=${COUNT}"
+          test "$COUNT" -eq 145
+        working-directory: apps/api
+
       - name: Run API tests
-        run: pytest -q
+        run: |
+          set -euo pipefail
+          python -m pytest -q | tee /tmp/api-tests.log
+          grep -E '145 passed' /tmp/api-tests.log
         working-directory: apps/api
 
       - name: Run release-critical API reliability suite
-        run: pytest -q tests/test_jobs.py tests/test_indexing_pipeline.py tests/test_telemetry.py tests/test_resources.py tests/test_startup_config.py
+        run: python -m pytest -q tests/test_jobs.py tests/test_indexing_pipeline.py tests/test_telemetry.py tests/test_resources.py tests/test_startup_config.py
         working-directory: apps/api
 
   api_tests_postgres:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -88,11 +106,11 @@ jobs:
           docker compose --env-file env.example up -d postgres redis
           docker compose --env-file env.example run --rm \
             -e TEST_DATABASE_URL=postgresql+psycopg://planner:planner@postgres:5432/planner \
-            api pytest -q tests/test_auth_bearer.py tests/test_ownership.py tests/test_migrations_schema.py
+            api python -m pytest -q tests/test_auth_bearer.py tests/test_ownership.py tests/test_migrations_schema.py
           docker compose --env-file env.example down -v
 
   worker_smoke:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -112,7 +130,15 @@ jobs:
           PYTHONPATH=apps/worker:apps/api python -c "import worker.main; print('worker import ok')"
 
   e2e:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
+    env:
+      AUTH_MODE: dev
+      API_AUTH_MODE: dev
+      NEXT_PUBLIC_API_AUTH_MODE: dev
+      NEXT_PUBLIC_API_BASE_URL: /backend
+      API_INTERNAL_BASE_URL: http://api:8000
+      APP_RUNTIME_PROFILE: dev
+      APP_ENV: dev
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -129,24 +155,244 @@ jobs:
           cache: pnpm
 
       - name: Install deps
-        run: pnpm install
+        run: pnpm install --frozen-lockfile
+
+      - name: Record runner and Playwright candidate
+        run: |
+          . /etc/os-release
+          echo "runner_os=${PRETTY_NAME}"
+          echo "node=$(node -v)"
+          pnpm --filter @planner/web exec playwright --version
 
       - name: Build and start stack
-        run: AUTH_MODE=dev docker compose --env-file env.example up --build -d
+        run: docker compose --env-file env.example up --build -d
 
       - name: Run migrations + seed
         run: |
           docker compose --env-file env.example exec -T api alembic -c alembic.ini upgrade head
           docker compose --env-file env.example exec -T api python -m app.cli.seed
 
+      - name: Wait for API and web readiness
+        run: |
+          for i in $(seq 1 60); do
+            if curl -fsS http://localhost:8000/health >/dev/null && curl -fsS http://localhost:3000 >/dev/null; then
+              echo "dev stack ready"
+              exit 0
+            fi
+            sleep 2
+          done
+          echo "dev stack failed to become ready"
+          docker compose --env-file env.example logs --tail=200
+          exit 1
+
       - name: Install Playwright browser
         run: pnpm --filter @planner/web exec playwright install --with-deps chromium
 
+      - name: Assert disjoint dev suite discovery
+        run: |
+          set -euo pipefail
+          DEV_LIST=$(pnpm --filter @planner/web exec playwright test --project=dev --list)
+          echo "$DEV_LIST"
+          DEV_COUNT=$(printf '%s\n' "$DEV_LIST" | sed -n 's/.*Total: \([0-9][0-9]*\) tests\? in .*/\1/p' | tail -n1)
+          BEARER_IN_DEV=$(printf '%s\n' "$DEV_LIST" | grep -c 'auth-bearer.spec.ts' || true)
+          echo "dev_discovered=${DEV_COUNT}"
+          test -n "$DEV_COUNT"
+          test "$DEV_COUNT" -gt 0
+          test "$DEV_COUNT" -eq 79
+          test "$BEARER_IN_DEV" -eq 0
+
       - name: Run web e2e
-        run: pnpm --filter @planner/web test:e2e
+        run: |
+          set -euo pipefail
+          pnpm --filter @planner/web exec playwright test --project=dev --reporter=list | tee /tmp/dev-e2e.log
+          grep -E '79 passed' /tmp/dev-e2e.log
+          if grep -E '[1-9][0-9]* skipped' /tmp/dev-e2e.log; then
+            echo "skipped tests are not allowed"
+            exit 1
+          fi
+
+      - name: Assert release-critical subset discovery
+        run: |
+          set -euo pipefail
+          REL_LIST=$(pnpm --filter @planner/web exec playwright test --project=dev --list e2e/full-flow.spec.ts e2e/upload-search.spec.ts e2e/a11y.spec.ts)
+          echo "$REL_LIST"
+          REL_COUNT=$(printf '%s\n' "$REL_LIST" | sed -n 's/.*Total: \([0-9][0-9]*\) tests\? in .*/\1/p' | tail -n1)
+          echo "release_critical_discovered=${REL_COUNT}"
+          test "$REL_COUNT" -eq 15
 
       - name: Run release-critical web e2e specs
-        run: pnpm --filter @planner/web test:e2e e2e/full-flow.spec.ts e2e/upload-search.spec.ts e2e/a11y.spec.ts
+        run: |
+          set -euo pipefail
+          pnpm --filter @planner/web exec playwright test --project=dev --reporter=list e2e/full-flow.spec.ts e2e/upload-search.spec.ts e2e/a11y.spec.ts | tee /tmp/dev-e2e-release.log
+          grep -E '15 passed' /tmp/dev-e2e-release.log
+          if grep -E '[1-9][0-9]* skipped' /tmp/dev-e2e-release.log; then
+            echo "skipped tests are not allowed"
+            exit 1
+          fi
+
+      - name: Dump compose logs on failure
+        if: failure()
+        run: docker compose --env-file env.example logs --tail=200
+
+      - name: Stop stack
+        if: always()
+        run: docker compose --env-file env.example down -v
+
+  e2e_bearer:
+    runs-on: ubuntu-24.04
+    env:
+      AUTH_MODE: bearer
+      API_AUTH_MODE: bearer
+      NEXT_PUBLIC_API_AUTH_MODE: bearer
+      NEXT_PUBLIC_API_BASE_URL: /backend
+      API_INTERNAL_BASE_URL: http://api:8000
+      APP_RUNTIME_PROFILE: prod
+      APP_ENV: production
+      CORS_ORIGINS: http://localhost:3000
+      RATE_LIMIT_ENABLED: "true"
+      NEXT_PUBLIC_API_BEARER_TOKEN: ""
+      API_BEARER_TOKEN: ""
+      NEXT_PUBLIC_DEV_USER_ID: ""
+      NEXT_PUBLIC_API_USER_ID: ""
+      DEV_USER_ID: ""
+      API_USER_ID: ""
+      CANVAS_OAUTH_CLIENT_ID: ""
+      CANVAS_OAUTH_CLIENT_SECRET: ""
+      GOOGLE_OAUTH_CLIENT_ID: ""
+      GOOGLE_OAUTH_CLIENT_SECRET: ""
+      CURSOR_API_KEY: ""
+      OPENAI_API_KEY: ""
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 9.12.3
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: pnpm
+
+      - name: Install deps
+        run: pnpm install --frozen-lockfile
+
+      - name: Record runner and Playwright candidate
+        run: |
+          . /etc/os-release
+          echo "runner_os=${PRETTY_NAME}"
+          echo "node=$(node -v)"
+          pnpm --filter @planner/web exec playwright --version
+
+      - name: Generate ephemeral synthetic JWT secret
+        run: |
+          SECRET=$(python3 -c 'import secrets; print(secrets.token_hex(32))')
+          echo "::add-mask::${SECRET}"
+          echo "AUTH_JWT_SECRET=${SECRET}" >> "$GITHUB_ENV"
+
+      - name: Record non-secret effective bearer config
+        run: |
+          echo "AUTH_MODE=${AUTH_MODE}"
+          echo "API_AUTH_MODE=${API_AUTH_MODE}"
+          echo "NEXT_PUBLIC_API_AUTH_MODE=${NEXT_PUBLIC_API_AUTH_MODE}"
+          echo "NEXT_PUBLIC_API_BASE_URL=${NEXT_PUBLIC_API_BASE_URL}"
+          echo "API_INTERNAL_BASE_URL=${API_INTERNAL_BASE_URL}"
+          echo "APP_RUNTIME_PROFILE=${APP_RUNTIME_PROFILE}"
+          echo "APP_ENV=${APP_ENV}"
+          echo "CORS_ORIGINS=${CORS_ORIGINS}"
+          echo "RATE_LIMIT_ENABLED=${RATE_LIMIT_ENABLED}"
+          echo "AUTH_JWT_SECRET_LENGTH=${#AUTH_JWT_SECRET}"
+          test "${#AUTH_JWT_SECRET}" -ge 32
+          test -z "${NEXT_PUBLIC_API_BEARER_TOKEN}"
+          test -z "${API_BEARER_TOKEN}"
+          test -z "${NEXT_PUBLIC_DEV_USER_ID}"
+          test -z "${DEV_USER_ID}"
+
+      - name: Build and start production-equivalent bearer stack
+        run: docker compose --env-file env.example up --build -d
+
+      - name: Run migrations without seeding claimable accounts
+        run: docker compose --env-file env.example exec -T api alembic -c alembic.ini upgrade head
+
+      - name: Confirm baked /backend rewrite destination
+        run: |
+          set -euo pipefail
+          docker compose --env-file env.example exec -T web node -e '
+            const fs = require("fs");
+            const manifest = JSON.parse(fs.readFileSync(".next/routes-manifest.json", "utf8"));
+            const rewrites = manifest.rewrites || {};
+            const buckets = [];
+            if (Array.isArray(rewrites)) {
+              buckets.push(rewrites);
+            } else {
+              for (const key of ["beforeFiles", "afterFiles", "fallback"]) {
+                buckets.push(rewrites[key] || []);
+              }
+            }
+            const matches = buckets.flat().filter((rule) => rule && rule.source === "/backend/:path*");
+            if (matches.length === 0) {
+              console.error("missing /backend/:path* rewrite");
+              process.exit(1);
+            }
+            for (const rule of matches) {
+              console.log("rewrite_source=" + rule.source);
+              console.log("rewrite_destination=" + rule.destination);
+              if (rule.destination !== "http://api:8000/:path*") {
+                console.error("unexpected rewrite destination");
+                process.exit(1);
+              }
+              if (String(rule.destination).includes("http://localhost:8000")) {
+                console.error("localhost rewrite destination is not allowed");
+                process.exit(1);
+              }
+            }
+          '
+
+      - name: Wait for /backend/health through the web origin
+        run: |
+          for i in $(seq 1 60); do
+            if curl -fsS http://localhost:8000/health >/dev/null \
+              && curl -fsS http://localhost:3000 >/dev/null \
+              && curl -fsS http://localhost:3000/backend/health >/dev/null; then
+              echo "bearer stack ready"
+              curl -fsS http://localhost:3000/backend/health
+              echo
+              exit 0
+            fi
+            sleep 2
+          done
+          echo "bearer stack failed to become ready"
+          docker compose --env-file env.example logs --tail=200
+          exit 1
+
+      - name: Install Playwright browser
+        run: pnpm --filter @planner/web exec playwright install --with-deps chromium
+
+      - name: Assert disjoint bearer suite discovery
+        run: |
+          set -euo pipefail
+          BEARER_LIST=$(pnpm --filter @planner/web exec playwright test --project=bearer --list)
+          echo "$BEARER_LIST"
+          BEARER_COUNT=$(printf '%s\n' "$BEARER_LIST" | sed -n 's/.*Total: \([0-9][0-9]*\) tests\? in .*/\1/p' | tail -n1)
+          DEV_IN_BEARER=$(printf '%s\n' "$BEARER_LIST" | grep -c 'full-flow.spec.ts' || true)
+          echo "bearer_discovered=${BEARER_COUNT}"
+          test -n "$BEARER_COUNT"
+          test "$BEARER_COUNT" -gt 0
+          test "$BEARER_COUNT" -eq 6
+          test "$DEV_IN_BEARER" -eq 0
+
+      - name: Run bearer e2e
+        run: |
+          set -euo pipefail
+          pnpm --filter @planner/web exec playwright test --project=bearer --reporter=list | tee /tmp/bearer-e2e.log
+          grep -E '6 passed' /tmp/bearer-e2e.log
+          if grep -E '[1-9][0-9]* skipped' /tmp/bearer-e2e.log; then
+            echo "skipped tests are not allowed"
+            exit 1
+          fi
 
       - name: Dump compose logs on failure
         if: failure()
