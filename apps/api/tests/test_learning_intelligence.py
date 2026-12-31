@@ -176,7 +176,8 @@ def test_future_event_time_is_rejected(client):
 
 def test_state_read_rebuilds_from_stored_events(client, db_session):
     from uuid import UUID
-    from app.models.learning import LearnerState, LearningEvent
+    from app.models.learning import LearnerState
+    from app.models.learning_event import LearningEvent
     from app.models.user import User as UserModel
 
     concept = client.post("/learning/graph/nodes", json={"node_type": "concept", "title": "Rebuild"}).json()

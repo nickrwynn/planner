@@ -1,7 +1,7 @@
-"""learning intelligence: events, graph, learner state
+"""learning intelligence: graph, learner state, and event concept links
 
-Revision ID: 0027
-Revises: 0026
+Revision ID: 0035
+Revises: 0034
 Create Date: 2026-12-31
 """
 
@@ -10,8 +10,8 @@ from __future__ import annotations
 import sqlalchemy as sa
 from alembic import op
 
-revision = "0027"
-down_revision = "0026"
+revision = "0035"
+down_revision = "0034"
 branch_labels = None
 depends_on = None
 
@@ -60,23 +60,19 @@ def upgrade() -> None:
     )
     op.create_index("ix_kg_edges_user_id", "kg_edges", ["user_id"])
 
-    op.create_table(
+    op.add_column("learning_events", sa.Column("concept_id", sa.Uuid(), nullable=True))
+    op.add_column("learning_events", sa.Column("outcome", sa.String(length=40), nullable=True))
+    op.add_column("learning_events", sa.Column("active_seconds", sa.Integer(), nullable=True))
+    op.add_column("learning_events", sa.Column("occurred_at", sa.DateTime(timezone=True), nullable=True))
+    op.create_foreign_key(
+        "fk_learning_events_concept_id",
         "learning_events",
-        sa.Column("id", sa.Uuid(), primary_key=True, nullable=False),
-        sa.Column("user_id", sa.Uuid(), sa.ForeignKey("users.id", ondelete="CASCADE"), nullable=False),
-        sa.Column("concept_id", sa.Uuid(), sa.ForeignKey("kg_nodes.id", ondelete="SET NULL"), nullable=True),
-        sa.Column("event_type", sa.String(length=60), nullable=False),
-        sa.Column("method_id", sa.String(length=80), nullable=True),
-        sa.Column("assistance_level", sa.String(length=40), nullable=True),
-        sa.Column("outcome", sa.String(length=40), nullable=True),
-        sa.Column("active_seconds", sa.Integer(), nullable=True),
-        sa.Column("evidence_json", sa.JSON(), nullable=True),
-        sa.Column("provenance", sa.String(length=40), nullable=False, server_default="user"),
-        sa.Column("occurred_at", sa.DateTime(timezone=True), nullable=False),
-        sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.text("now()"), nullable=False),
-        sa.Column("updated_at", sa.DateTime(timezone=True), server_default=sa.text("now()"), nullable=False),
+        "kg_nodes",
+        ["concept_id"],
+        ["id"],
+        ondelete="SET NULL",
     )
-    op.create_index("ix_learning_events_user_id", "learning_events", ["user_id"])
+    op.create_index("ix_learning_events_concept_id", "learning_events", ["concept_id"])
 
     op.create_table(
         "learner_states",
@@ -124,8 +120,12 @@ def downgrade() -> None:
     op.drop_table("method_observations")
     op.drop_index("ix_learner_states_user_id", table_name="learner_states")
     op.drop_table("learner_states")
-    op.drop_index("ix_learning_events_user_id", table_name="learning_events")
-    op.drop_table("learning_events")
+    op.drop_index("ix_learning_events_concept_id", table_name="learning_events")
+    op.drop_constraint("fk_learning_events_concept_id", "learning_events", type_="foreignkey")
+    op.drop_column("learning_events", "occurred_at")
+    op.drop_column("learning_events", "active_seconds")
+    op.drop_column("learning_events", "outcome")
+    op.drop_column("learning_events", "concept_id")
     op.drop_index("ix_kg_edges_user_id", table_name="kg_edges")
     op.drop_table("kg_edges")
     op.drop_index("ix_kg_nodes_user_id", table_name="kg_nodes")

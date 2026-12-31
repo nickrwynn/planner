@@ -1,8 +1,9 @@
 from __future__ import annotations
 
+from datetime import datetime
 from uuid import UUID
 
-from sqlalchemy import JSON, Float, ForeignKey, Integer, String
+from sqlalchemy import JSON, DateTime, Float, ForeignKey, Integer, String
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base_class import Base
@@ -30,3 +31,7 @@ class LearningEvent(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     evidence_json: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     provenance: Mapped[str] = mapped_column(String(40), nullable=False, default="user")
     score: Mapped[float | None] = mapped_column(Float, nullable=True)
+    concept_id: Mapped[UUID | None] = mapped_column(ForeignKey("kg_nodes.id", ondelete="SET NULL"), nullable=True)
+    outcome: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    active_seconds: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    occurred_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

@@ -10,7 +10,8 @@ from sqlalchemy.orm import Session
 from app.learning.effectiveness import method_effectiveness
 from app.learning.mastery import estimate_mastery
 from app.learning.retention import next_stability, retention_estimate
-from app.models.learning import KgEdge, KgNode, LearnerState, LearningEvent, MethodObservation
+from app.models.learning import KgEdge, KgNode, LearnerState, MethodObservation
+from app.models.learning_event import LearningEvent
 from app.models.user import User
 from app.schemas.learning import KgEdgeCreate, KgNodeCreate, KgNodeUpdate, LearningEventCreate, MethodObservationCreate
 
@@ -132,7 +133,7 @@ def rebuild_state(
         db.execute(
             select(LearningEvent)
             .where(LearningEvent.user_id == user.id, LearningEvent.concept_id == concept_id)
-            .order_by(LearningEvent.occurred_at.asc())
+            .order_by(LearningEvent.occurred_at.asc(), LearningEvent.created_at.asc())
         ).scalars()
     )
     payload = [
@@ -170,7 +171,7 @@ def rebuild_state(
         )
         if success:
             successes += 1
-            last_success = event.occurred_at
+            last_success = event.occurred_at or event.created_at
             stability = next_stability(
                 stability, success=True, knowledge_kind=node.knowledge_kind if node else None
             )

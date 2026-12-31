@@ -10,21 +10,6 @@ from app.db.base_class import Base
 from app.models._mixins import TimestampMixin, UUIDPrimaryKeyMixin
 
 
-class LearningEvent(Base, UUIDPrimaryKeyMixin, TimestampMixin):
-    __tablename__ = "learning_events"
-
-    user_id: Mapped[UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True, nullable=False)
-    concept_id: Mapped[UUID | None] = mapped_column(ForeignKey("kg_nodes.id", ondelete="SET NULL"), nullable=True)
-    event_type: Mapped[str] = mapped_column(String(60), nullable=False)
-    method_id: Mapped[str | None] = mapped_column(String(80), nullable=True)
-    assistance_level: Mapped[str | None] = mapped_column(String(40), nullable=True)
-    outcome: Mapped[str | None] = mapped_column(String(40), nullable=True)
-    active_seconds: Mapped[int | None] = mapped_column(Integer, nullable=True)
-    evidence_json: Mapped[dict | None] = mapped_column(JSON, nullable=True)
-    provenance: Mapped[str] = mapped_column(String(40), nullable=False, default="user")
-    occurred_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
-
-
 class KgNode(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     __tablename__ = "kg_nodes"
     __table_args__ = (
