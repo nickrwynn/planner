@@ -1,144 +1,199 @@
-# WP-P0-CI-01 Stage 1 plan — CI restoration and bearer test harness
+# WP-P0-CI-01 Stage 1 plan — R2
 
-**Status:** Stage 1 planning only. Implementation is **not** authorized.  
-**Authorization:** Addendum 001 / review §14.7  
-**Pinned base:** `9d023630edc930d7c36efb27ffe8c121306d8e6e`  
-**Planning branch head at review:** `ffd9b911b8d1dab12c6ca5ed04064b9df715cf60`  
+**Status:** Stage 1 R2 planning only. Implementation is **not** authorized.  
+**Prior plan head:** `a55c2dede503261ac499fa828b215f03f1e5be6e`  
+**R2 review:** [`../reviews/2026-12-31_PHASE0_REREVIEW.md`](../reviews/2026-12-31_PHASE0_REREVIEW.md)  
+**Pinned runtime baseline:** `9d023630edc930d7c36efb27ffe8c121306d8e6e`  
 **This document does not change CI, code, or infrastructure.**
 
-## 1. Pinned base identity
+Gate 0A remains OPEN. Stage 2 waits for owner/independent clearance of this R2 plan.
+
+## 1. Pinned identities
 
 | Field | Value |
 | --- | --- |
 | Repository | `nickrwynn/planner` |
-| Base branch | `main` |
-| Base SHA | `9d023630edc930d7c36efb27ffe8c121306d8e6e` |
-| iOS build | 22 |
-| Failing baseline CI run | `https://github.com/nickrwynn/planner/actions/runs/52936071903` |
-| `api_tests` job | `163890439604` |
-| `e2e` job | `163890439654` |
+| Runtime baseline | `9d023630edc930d7c36efb27ffe8c121306d8e6e` |
+| Prior reviewed documentation head | `ffd9b911b8d1dab12c6ca5ed04064b9df715cf60` |
+| Documentation head reviewed for R2 | `a55c2dede503261ac499fa828b215f03f1e5be6e` |
+| Adopted R2 plan SHA | recorded after this plan is committed; do not reuse the prior head as the R2 identity |
+| Failing baseline CI | run `52936071903`; PR run `52945075054` fails the same `api_tests` and `e2e` jobs |
 
 ## 2. Exact implementation scope and file allowlist
 
 ### In scope
 
-- Repair Python package import handling for both CI `api_tests` pytest invocations.
-- Establish a supported Playwright/runner combination.
-- Enforce reproducible JS dependency installation in CI and, if required for the e2e image, the web Dockerfile lockfile copy/frozen install.
-- Preserve existing development-mode e2e coverage.
-- Correct frontend/API authentication-mode mismatches in test environments.
-- Add an isolated production-equivalent bearer e2e path.
-- Verify registration, login, protected access, and unauthorized-request rejection.
-- Preserve migrations, Postgres tests, worker smoke, lint, typecheck, and build.
-- Keep failing jobs blocking.
+- Repair Python imports for both `api_tests` pytest invocations via `python -m pytest`.
+- Pin a demonstrated runner/Playwright pair.
+- Frozen JS installs in CI and the web image.
+- Disjoint Playwright selection for dev e2e and bearer e2e.
+- Repair browser route intercepts so mocked error/retry tests hit the browser’s actual `/backend` requests.
+- Production-equivalent bearer stack with real UI login and two-user ownership checks.
+- Preserve existing tests, assertions, release-critical subset, migrations, Postgres, worker, lint, typecheck, and build.
+- Keep failures blocking.
 
 ### File allowlist
 
-Only these paths may change in Stage 2, and only as needed for the scope above:
+Stage 2 may change only:
 
 - `.github/workflows/ci.yml`
-- `apps/api/pytest.ini` or `apps/api/pyproject.toml` (new pytest config only)
-- `apps/web/package.json` (Playwright pin only)
-- `pnpm-lock.yaml` (only if the Playwright pin changes)
-- `apps/web/Dockerfile` (copy lockfile; frozen install)
-- `apps/web/playwright.config.ts`
+- `apps/api/pytest.ini` or `apps/api/pyproject.toml` (pytest config only)
+- `apps/web/package.json` (Playwright pin and e2e script selection only)
+- `pnpm-lock.yaml` (only if a pin changes)
+- `apps/web/Dockerfile` (copy lockfile; frozen install; build args listed below)
+- `apps/web/playwright.config.ts` (projects / test selection only)
 - `apps/web/e2e/auth-bearer.spec.ts` (new)
-- `env.example` / `.env.example` only if required to document test auth-mode pairing
-- `docker-compose.yml` only if required to pass matching test auth-mode variables
+- `apps/web/e2e/full-flow.spec.ts`, `upload-search.spec.ts`, `a11y.spec.ts`, `ipad-web-smoke.spec.ts` — **only** to retarget `page.route` handlers from `http://localhost:8000` to the browser path `/backend/...`, preserving every assertion
+- `apps/web/next.config.mjs` — only if Stage 2 proves the built image cannot proxy `/backend` without a narrow rewrite-target fix
+- `docker-compose.yml` — only to pass the explicit test env listed in §5.3
+- `env.example` / `.env.example` — only to document the test auth-mode pairing
 
-No other application routes, models, migrations, native projects, or deploy scripts.
+No auth/session application changes. No other specs, routes, models, migrations, native projects, or deploy scripts.
 
 ## 3. Requirement-to-control-to-test matrix
 
 | Requirement | Control | Test |
 | --- | --- | --- |
-| SF-TST-001 | Gate 0A CI jobs execute and fail closed | T-CI-001 workflow run on candidate SHA |
-| SF-GOV-001 | Narrow allowlist; no weakened tests | T-CI-002 diff review vs allowlist |
-| SF-SEC-001 | Bearer e2e covers register/login/protect/reject | T-AUTH-E2E-001 |
-| SF-SEC-001 | Dev-mode e2e still runs | T-E2E-DEV-001 |
-| SF-OPS-001 | Frozen JS installs | T-CI-003 lockfile install |
+| SF-TST-001 | Gate 0A jobs execute and fail closed | T-CI-001 |
+| SF-GOV-001 | Allowlist; no skip/continue-on-error | T-CI-002 |
+| SF-SEC-001 | Real browser bearer auth and ownership | T-AUTH-E2E-* |
+| SF-SEC-001 | Dev e2e remains effective | T-E2E-DEV-* |
+| SF-OPS-001 | Frozen installs and pinned toolchain | T-CI-003 |
 
-## 4. Reproduction of baseline CI failures
+## 4. Baseline failures and harness defects
 
-Independently reproduced:
-
-1. **`api_tests`:** CI runs `pytest -q` with `working-directory: apps/api` and no `PYTHONPATH`. Log: `ModuleNotFoundError: No module named 'app'` in `tests/conftest.py`. Locally, `python -m pytest` from `apps/api` collected 145 tests; the `pytest` console script failed with the same error. `api_tests_postgres` passes because the API image sets `PYTHONPATH=/app`.
-2. **`e2e`:** After stack start, `playwright install --with-deps chromium` failed: `Playwright does not support chromium on ubuntu26.04-x64` with Playwright 1.59.1 resolved from `@playwright/test@^1.54.2`.
-3. **Auth-mode mismatch:** `env.example` sets `AUTH_MODE=bearer` and `NEXT_PUBLIC_API_AUTH_MODE=bearer`. CI e2e starts Compose with `AUTH_MODE=dev` only. The web container still defaults `NEXT_PUBLIC_API_AUTH_MODE` to bearer. Browser specs such as `a11y.spec.ts` `page.goto("/")` can therefore hit the login wall even after Playwright installs. API request specs call `:8000` directly and rely on dev mode.
+1. `api_tests` runs `pytest -q`; conftest cannot import `app`. `python -m pytest` from `apps/api` collected 145 tests locally.
+2. `e2e` fails installing Playwright 1.59.1 Chromium on `ubuntu26.04-x64`.
+3. CI sets API `AUTH_MODE=dev` only. Web defaults remain bearer.
+4. `playwright.config.ts` sets `testDir: "./e2e"` with no project split. The workflow runs the whole suite, then the release-critical subset.
+5. Browser calls use `NEXT_PUBLIC_API_BASE_URL=/backend` (`env.example`, `apps/web/lib/api.ts`). These specs mock `http://localhost:8000`:
+   - `full-flow.spec.ts`
+   - `upload-search.spec.ts`
+   - `a11y.spec.ts`
+   - `ipad-web-smoke.spec.ts` (same defect; include in the harness repair)
+   Request-fixture calls to `:8000` may stay. Browser `page.route` handlers must match `/backend/...` or `**/backend/...`.
+6. `apps/web/Dockerfile` uses Node 20, does not copy `pnpm-lock.yaml`, and installs with `--frozen-lockfile=false`. It bakes `NEXT_PUBLIC_*` but not `API_INTERNAL_BASE_URL`. `next.config.mjs` rewrite target is `API_INTERNAL_BASE_URL` or `API_PROXY_TARGET` or `http://localhost:8000`. Compose runtime sets `API_INTERNAL_BASE_URL=http://api:8000`. Stage 2 must verify the bearer image actually reaches the API through `/backend`.
+7. Lockfile `@capacitor/cli@8.5.1` declares `engines.node >=22`. CI and the web image use Node 20. iOS workflow uses Node 22. Current `web_lint` passes on Node 20, so the engine field is not currently failing CI. Stage 2 must record whether Node 20 remains sufficient for web lint/build/e2e, or pin Node 22 consistently. Do not change Node without that evidence.
 
 ## 5. Proposed remediation
 
-1. Change both `api_tests` pytest commands to `python -m pytest -q` from `apps/api`, or set `PYTHONPATH=apps/api`. Prefer `python -m pytest` as the review recommended, then verify the same 145 tests still collect and run.
-2. Pin the e2e runner to a Playwright-supported Ubuntu image **or** pin Playwright to a version that supports the runner actually used. Do not leave `ubuntu-latest` + unpinned Playwright.
-3. Use `pnpm install --frozen-lockfile` in CI. Copy `pnpm-lock.yaml` into the web image and install frozen.
-4. For the existing dev e2e job, set **both** API `AUTH_MODE=dev` and web `API_AUTH_MODE` / `NEXT_PUBLIC_API_AUTH_MODE=dev` so frontend and API match.
-5. Add a second e2e job or Compose profile with bearer mode, production-equivalent auth settings, synthetic users, and no production secrets.
-6. Do not delete or skip existing tests. Do not mark jobs non-blocking.
+### 5.1 Pytest
 
-Session-recovery UI (`/auth/me` boot check) is **out of scope**; that is AUTH-01.
+Both `api_tests` commands become `python -m pytest -q` from `apps/api`. Confirm 145 tests still collect and the reliability subset still runs.
 
-## 6. Positive, negative, and regression test matrix
+### 5.2 Disjoint Playwright selection
+
+- Dev job runs only the existing specs, including the current release-critical subset as a second command or project.
+- Bearer job runs only `e2e/auth-bearer.spec.ts`.
+- Each job asserts a nonzero discovered/run count equal to the expected suite size.
+- Do not use `test.skip`, `continue-on-error`, or dropping specs.
+
+### 5.3 Production-equivalent bearer stack
+
+Explicitly set:
+
+- `AUTH_MODE=bearer`
+- `API_AUTH_MODE=bearer`
+- `NEXT_PUBLIC_API_AUTH_MODE=bearer`
+- `APP_ENV=production` and `APP_RUNTIME_PROFILE=prod`
+- non-default ephemeral synthetic `AUTH_JWT_SECRET` of at least 32 characters
+- explicit local `CORS_ORIGINS`
+- `RATE_LIMIT_ENABLED=true`
+- fresh isolated DB and storage volumes
+- no `NEXT_PUBLIC_API_BEARER_TOKEN`, `API_BEARER_TOKEN`, or dev user-id fallbacks
+- no live Canvas, Google, or Cursor credentials
+
+Build the web image with the bearer/`/backend` public args. Verify effective config without printing secrets. Wait for `/backend/health` and web readiness. Clean up on failure. Do not seed `dev@example.com` or any passwordless claimable account.
+
+If `/backend` fails because the rewrite target is wrong, the only allowed app-config change is the narrow `next.config.mjs` / Compose env wiring named in the allowlist.
+
+### 5.4 Real browser auth and ownership
+
+Bearer spec must:
+
+1. Register user A through the UI.
+2. Create a course as A through the real same-origin network.
+3. Call `/auth/me` with the session and confirm A’s identity.
+4. Sign out or open a fresh context; confirm the login wall with no session.
+5. Log in through the UI.
+6. Register user B with a differently named course.
+7. Assert A cannot read B’s course and B cannot read A’s course.
+8. Assert missing token, invalid token, and wrong password are rejected.
+9. Keep existing API expired-token rejection coverage in `test_auth_bearer.py`.
+
+Do not mock login or inject JWTs for the bearer success path. Do not log tokens or passwords. Traces must not retain credentials.
+
+### 5.5 Dev harness intercepts
+
+Retarget browser mocks to `/backend`. After repair, the existing error/retry tests must fail if the mock is removed or pointed at the wrong path, proving the mock is actually hit. Preserve assertions.
+
+### 5.6 Reproducibility and negative control
+
+- Candidate pair: Playwright `1.59.1` on `ubuntu-24.04`, accepted only after a demonstrated install.
+- Frozen installs in CI and the web image.
+- Record Node version decision from §4.7.
+- In an isolated disposable run, add a temporary failing assertion, prove the required job fails, then remove it. Do not leave the failing assertion on the candidate.
+- Stage 2 evidence: candidate SHA, job IDs/links, discovery/run counts, runner and Playwright versions, lockfile install log, non-secret effective config. Do not mark unexecuted tests passed.
+
+## 6. Test matrix
 
 | ID | Type | Case | Expected |
 | --- | --- | --- | --- |
-| T-CI-010 | positive | `python -m pytest -q` in `api_tests` | suite executes; existing tests remain |
-| T-CI-011 | regression | reliability subset still runs | same files as today |
-| T-CI-012 | regression | migrations / postgres / worker / web_lint | still pass |
-| T-CI-013 | positive | Playwright installs Chromium | install step succeeds |
-| T-E2E-DEV-001 | regression | existing Playwright specs in matched dev auth | execute; failures remain blocking |
-| T-AUTH-E2E-001 | positive | register + login | token issued; `/auth/me` 200 |
-| T-AUTH-E2E-002 | positive | bearer access to `/courses` | 200 for owner |
-| T-AUTH-E2E-003 | negative | missing token | 401 |
-| T-AUTH-E2E-004 | negative | invalid token | 401 |
-| T-AUTH-E2E-005 | negative | wrong password | 401 |
-| T-AUTH-E2E-006 | negative | browser without session in bearer mode | login wall, not dashboard data |
-| T-CI-014 | negative | introduce a failing assertion | workflow fails |
+| T-CI-010 | positive | `python -m pytest -q` | 145 tests collect and run |
+| T-CI-011 | regression | reliability subset | same files |
+| T-CI-012 | regression | migrations, postgres, worker, web_lint | pass |
+| T-CI-013 | positive | Playwright install on pinned runner | succeeds |
+| T-CI-015 | positive | suite discovery counts | nonzero and equal to expected |
+| T-E2E-DEV-001 | regression | existing specs in matched dev mode | execute; assertions preserved |
+| T-E2E-DEV-002 | positive | error/retry mocks on `/backend` | mocked response observed |
+| T-AUTH-E2E-001 | positive | UI register | session established |
+| T-AUTH-E2E-002 | positive | UI login after fresh context | `/auth/me` returns that user |
+| T-AUTH-E2E-003 | negative | missing/invalid token | 401 |
+| T-AUTH-E2E-004 | negative | wrong password | rejected |
+| T-AUTH-E2E-005 | negative | no session | login wall |
+| T-AUTH-E2E-006 | negative | cross-user course access | denied; distinct course data |
+| T-AUTH-E2E-007 | regression | API expired token | 401 |
+| T-CI-014 | negative | disposable failing assertion | required job fails |
 
-Expired-token UI recovery is AUTH-01, not CI-01. CI-01 may assert API 401 on an expired token if cheap, but must not implement client recovery.
+## 7. Toolchain record
 
-## 7. Dependency and runner configuration
-
-| Item | Proposal |
+| Item | R2 proposal |
 | --- | --- |
-| Python | 3.12, existing `apps/api/requirements.txt` |
-| Node | 20 |
+| Python | 3.12 |
+| Node | 20 for current web CI, unless Stage 2 evidence requires 22 |
 | pnpm | 9.12.3, frozen lockfile |
-| Playwright | pin exact version compatible with the chosen runner; record resolved version in Stage 2 evidence |
-| Runner | pin `ubuntu-24.04` or another image Playwright officially supports; do not use unpinned `ubuntu-latest` if it resolves to 26.04 |
-| Secrets | CI uses synthetic users and `env.example`-class non-production secrets only |
-| Compose | two profiles or two jobs: `dev` e2e and `bearer` e2e |
+| Playwright | 1.59.1 if ubuntu-24.04 install succeeds |
+| Runner | `ubuntu-24.04` candidate |
+| Secrets | synthetic only |
 
-## 8. Explicit exclusions
+## 8. Exclusions
 
-- Session-recovery redesign, refresh tokens, secure cookie migration
-- Account-claim lockdown, JWT purpose separation
-- Deploy, Lightsail, S3, Canvas policy
+- Session recovery, refresh, secure cookies
+- Account-claim lockdown, token-purpose fixes
+- Deploy, S3, Canvas policy, AI implementation
 - Learning Paths, StudyFlows, calendar features
-- Weakening, skipping, or un-requiring failing tests
-- Live production credentials, live Canvas, live Cursor
+- Weakened or skipped tests
+- Live credentials
 - Production deploys
 
-## 9. Rollback strategy
+## 9. Rollback
 
-Revert the Stage 2 commit(s). CI returns to the current red baseline. No data migration is involved. If a lockfile pin must be undone, restore the previous `pnpm-lock.yaml` and `package.json`.
+Revert the Stage 2 commits. CI returns to the current red baseline. No data migration.
 
 ## 10. Stage 2 acceptance gates
 
-Stage 2 may start only after this plan is independently reviewed and authorized.
+Stage 2 starts only after this R2 plan is cleared.
 
-Stage 2 is acceptable only if all are true on the candidate SHA:
-
-1. Both ordinary pytest invocations execute successfully with a correct package import configuration.
-2. Existing test coverage is preserved.
-3. Playwright and the runner use a demonstrated compatible combination.
-4. Dependency installation uses the repository lockfile.
-5. Existing development-mode e2e tests execute and pass.
-6. A separate bearer-authentication e2e path runs against an isolated production-equivalent configuration.
-7. Valid registration, login, protected-resource access, and unauthorized-request rejection are tested.
-8. The test environment does not use live production credentials.
-9. The workflow fails when required tests fail.
+1. Both pytest invocations run with a correct import configuration.
+2. Existing coverage and assertions are preserved.
+3. Runner/Playwright pair is demonstrated.
+4. Installs use the lockfile.
+5. Dev e2e passes with effective `/backend` mocks.
+6. Bearer e2e uses a production-equivalent stack and real UI auth.
+7. Registration, login, protected access, unauthorized rejection, and cross-user isolation are tested.
+8. No live production credentials.
+9. Required jobs fail when tests fail, including the disposable negative control.
 10. Every required CI job passes on the candidate SHA.
+11. Evidence lists job IDs, counts, versions, and non-secret config.
 
-Do not remove failing tests, disable security checks, or mark required jobs non-blocking to obtain green CI.
-
-Return Stage 2 evidence for independent review. Gate 0A is not declared by this plan.
+Gate 0A is not declared by this plan.

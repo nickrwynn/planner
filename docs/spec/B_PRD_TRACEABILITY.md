@@ -2,6 +2,7 @@
 
 **Master spec:** [`MASTER_SPEC.md`](MASTER_SPEC.md) (frozen)  
 **Amendments:** [`ADDENDUM_001.md`](ADDENDUM_001.md)  
+**Proposed AI mapping:** [`ADDENDUM_002.md`](ADDENDUM_002.md) SFAI-001…012; not adopted and not implemented. SF-AI-001 remains owned by WP-P0-AI-01. SF-CAL-002 intent work stays on WP-P1-CAL-02 and does not block WP-P1-CAL-01.  
 **Baseline:** `9d02363` / iOS build 22  
 **Status values:** `open` · `cleared` · `blocked` · `deferred`  
 **Implementation status of current product:** `implemented` · `partial` · `missing` · `conflict`

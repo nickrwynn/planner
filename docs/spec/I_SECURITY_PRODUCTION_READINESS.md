@@ -83,7 +83,7 @@ Independent verification is in [`A_CURRENT_STATE_AUDIT.md`](A_CURRENT_STATE_AUDI
 
 | ID | Finding | Package |
 | --- | --- | --- |
-| SEC-NEW-01 | Access tokens and OAuth-state JWTs can share a signing key; bearer validation does not require token purpose; OAuth state is not single-use | WP-P0-AUTH-02A, WP-P0-OPS-02 |
+| SEC-NEW-01 | Access tokens and OAuth-state JWTs can share a signing key; bearer validation does not require token purpose; OAuth state is not single-use. Conditional source-level finding, not a demonstrated production compromise. Reproduce only in an isolated synthetic HTTP test under AUTH-02A. | WP-P0-AUTH-02A, WP-P0-OPS-02 |
 | SEC-NEW-02 | Canvas base URL allows HTTP; no institution allowlist; redirects, pagination Link URLs, and `download_bytes` can send credentials to unvalidated destinations | WP-P0-SEC-01 |
 | SEC-NEW-03 | Rate-limit identity uses unauthenticated headers; Redis errors fail open; no endpoint-specific auth/AI limits | WP-P0-SEC-02 |
 | SEC-NEW-04 | Cursor agent isolation is prompt-and-cwd only; filesystem, tools, network, env, tenant, duration, and cost are not demonstrated | WP-P0-AI-01 |

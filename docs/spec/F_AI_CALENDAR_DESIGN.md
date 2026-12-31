@@ -51,6 +51,8 @@ Proposed solver: Google OR-Tools CP-SAT (owner verification).
 
 Hybrid architecture per spec §33. LLM does not certify validity.
 
+Manual and structured calendar operations, the solver, and the independent validator must work with every model provider disabled. A future intent model may propose typed constraints; it may not relax hard constraints or commit a schedule. See proposed [`ADDENDUM_002.md`](ADDENDUM_002.md).
+
 Profiles: Balanced, Front-loaded, Performance-oriented, Low-stress, Deep work, Custom. Alternatives must differ meaningfully. If only one feasible schedule exists, say so.
 
 Conceptual objective (spec §34) with documented weights or lexicographic priorities. Disruption penalty (spec §35) when modifying an accepted schedule.

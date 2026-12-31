@@ -33,6 +33,9 @@ Do not fabricate test evidence. Record command, environment, test counts, result
 - **development-mode** e2e preserved
 - **separate production-equivalent bearer** e2e: register, login, protected access, unauthorized rejection
 - frontend and API authentication modes must match in each test environment
+- disjoint Playwright selection for dev and bearer suites, with nonzero expected counts
+- browser mocks target `/backend`, the path the UI actually calls
+- bearer tests use real UI login and two-user ownership checks
 
 ### 2.2 Per work package
 

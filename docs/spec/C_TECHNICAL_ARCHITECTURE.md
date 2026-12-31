@@ -124,6 +124,8 @@ Target (spec §41–42):
 
 Cursor can remain a provider adapter. Do not add a multi-agent mesh.
 
+Proposed first-party direction, not yet adopted: [`ADDENDUM_002.md`](ADDENDUM_002.md). Deterministic calendar and assessment paths must work with every external model disabled. Learned models may suggest only.
+
 Treat retrieved document text as data, not instructions. Current Ask path concatenates chunk text into the user prompt with no injection delimiter policy.
 
 ## 7. Scheduling architecture

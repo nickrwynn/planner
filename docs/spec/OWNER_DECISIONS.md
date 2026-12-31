@@ -60,8 +60,9 @@ These were **not** finally confirmed by the adopted approval block:
 3. 14-day Complete trial duration.
 4. Exact production origin (OD-10 requires validation first).
 5. Whether any current production Canvas cookie/QR use is institutionally authorized; until then OD-08 disables QR and OD-07 forbids expansion.
-6. Independent review of [`wp/WP-P0-CI-01_STAGE1_PLAN.md`](wp/WP-P0-CI-01_STAGE1_PLAN.md) before CI implementation.
+6. Independent clearance of the CI-01 Stage 1 **R2** plan before implementation.
+7. Whether to adopt proposed [`ADDENDUM_002.md`](ADDENDUM_002.md) first-party AI strategy.
 
 ## 5. Authorized next step
 
-Review the CI-01 Stage 1 plan. Do not implement it until that review authorizes Stage 2.
+Review the CI-01 R2 plan and the proposed AI addendum. Do not implement CI or AI work until separately authorized. Default remains: no expansion of unauthorized Canvas methods.

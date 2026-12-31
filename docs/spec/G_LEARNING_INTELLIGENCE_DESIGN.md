@@ -7,6 +7,8 @@
 
 Early product value must not wait on months of personalized data (spec commercial note). Descriptive analytics first.
 
+Proposed tutoring direction: deterministic assessment first; any teaching model is evaluated against that baseline and does not train on raw learner data by default. See [`ADDENDUM_002.md`](ADDENDUM_002.md).
+
 ## 1. Initial learning (Phase 4)
 
 Goal: minimize time and unnecessary frustration to first genuine understanding, without removing productive effort (spec §§3.6, 11).

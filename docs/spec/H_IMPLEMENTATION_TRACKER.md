@@ -2,8 +2,9 @@
 
 **Master spec:** [`MASTER_SPEC.md`](MASTER_SPEC.md) §§75–86, 92–93  
 **Amendments:** [`ADDENDUM_001.md`](ADDENDUM_001.md)  
+**Proposed, not adopted:** [`ADDENDUM_002.md`](ADDENDUM_002.md)  
 **Governance:** three-stage planning → implementation/verification → evidence for substantial changes  
-**Authorization now:** Stage 1 planning only for `WP-P0-CI-01`. Phase 0 is OPEN. Production is NO_GO.
+**Authorization now:** CI-01 Stage 1 R2 planning only. Stage 2 is not authorized. Phase 0 is OPEN. Production is NO_GO.
 
 Priority: `P0` blocks safe development/beta · `P1` flagship value · `P2` later intelligence/commercial.
 
@@ -104,7 +105,7 @@ Hard dependencies are listed. After Gate 0A, AUTH/OPS/STO **planning** may overl
 
 ### WP-P0-CI-01 — CI restoration and bearer test harness
 - **Status:** Stage 1 plan authorized; implementation not authorized
-- **Plan:** [`wp/WP-P0-CI-01_STAGE1_PLAN.md`](wp/WP-P0-CI-01_STAGE1_PLAN.md)
+- **Plan:** [`wp/WP-P0-CI-01_STAGE1_PLAN.md`](wp/WP-P0-CI-01_STAGE1_PLAN.md) (R2). Returned for targeted amendments; Stage 2 not authorized.
 - **Requirements:** SF-TST-001, SF-GOV-001, SF-SEC-001
 - **Acceptance:** Gate 0A criteria in the Stage 1 plan
 
@@ -149,6 +150,7 @@ Hard dependencies are listed. After Gate 0A, AUTH/OPS/STO **planning** may overl
 - **Depends:** CI-01
 - **Requirements:** SF-SEC-004, SF-AI-001, SF-AI-003
 - **Acceptance:** demonstrated filesystem/tool/network/tenant/cost boundaries, or Cursor disabled for untrusted uploads
+- **Proposed SFAI mapping:** SFAI-001 security boundaries and early usage ledger; SFAI-002 synthetic eval design only. No model training in this package.
 
 ### WP-P0-AUTH-03 — Secure session lifecycle
 - **Depends:** AUTH-01, AUTH-02A, OPS-02
@@ -185,6 +187,7 @@ Hard dependencies are listed. After Gate 0A, AUTH/OPS/STO **planning** may overl
 ### WP-P1-CAL-02 — NL alternatives, approval, scoped reschedule
 - **Depends:** CAL-01
 - **Requirements:** SF-CAL-001…005, SF-CAL-015, SF-PRD-002
+- **Proposed SFAI mapping:** SFAI-004/005 intent fixtures and narrow intent model. Not a dependency of CAL-01.
 
 ### WP-P1-LRN-01 — Initial learning methods
 - **Depends:** SF-02
