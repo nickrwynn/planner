@@ -47,6 +47,55 @@ def test_syllabus_extract_is_draft_until_approve(client):
     assert approved["authoritative"] is True
 
 
+def test_ics_unfolds_tzid_duration_and_same_feed_duplicates(client):
+    client.patch("/calendar/state", json={"timezone": "America/Chicago"})
+    folded = (
+        "BEGIN:VCALENDAR\n"
+        "BEGIN:VEVENT\n"
+        "UID:fold-1\n"
+        "SUMMARY:Very long Canvas title that continues\n"
+        "  onto the next line\n"
+        "DTSTART;TZID=America/Chicago:20260408T170000\n"
+        "DURATION:PT1H\n"
+        "END:VEVENT\n"
+        "BEGIN:VEVENT\n"
+        "UID:fold-1\n"
+        "SUMMARY:Duplicate in same feed\n"
+        "DTSTART;TZID=America/Chicago:20260408T170000\n"
+        "DURATION:PT1H\n"
+        "END:VEVENT\n"
+        "BEGIN:VEVENT\n"
+        "UID:all-day-due\n"
+        "SUMMARY:Problem set\n"
+        "DUE;VALUE=DATE:20260410\n"
+        "END:VEVENT\n"
+        "BEGIN:VEVENT\n"
+        "UID:weekly-class\n"
+        "SUMMARY:Seminar\n"
+        "DTSTART;TZID=America/Chicago:20260408T090000\n"
+        "DTEND;TZID=America/Chicago:20260408T100000\n"
+        "RRULE:FREQ=WEEKLY;COUNT=3\n"
+        "END:VEVENT\n"
+        "END:VCALENDAR\n"
+    )
+    first = client.post("/integrations/calendar/ics", json={"ics_text": folded, "source": "canvas_ical"})
+    assert first.status_code == 200
+    body = first.json()
+    assert body["created_blocks"] >= 4
+    assert body["created_tasks"] == 1
+    assert body["skipped_duplicates"] >= 1
+    blocks = client.get("/calendar/blocks").json()
+    titles = [b["title"] for b in blocks]
+    assert any("Very long Canvas title that continues onto the next line" == title for title in titles)
+    chicago_starts = [b["start_at"] for b in blocks if b["title"].startswith("Very long")]
+    assert chicago_starts
+    assert "22:00:00" in chicago_starts[0] or chicago_starts[0].endswith("22:00:00+00:00")
+    tasks = client.get("/tasks").json()
+    due = next(t["due_at"] for t in tasks if t["title"] == "Problem set")
+    assert due.startswith("2026-04-11T04:59:00")
+    assert titles.count("Seminar") == 3
+
+
 def test_grade_forecast_requires_actual_scores(client):
     missing = client.post("/courses/grade-forecast", json={"scores": []}).json()
     assert missing["available"] is False

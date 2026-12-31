@@ -1,8 +1,9 @@
 from __future__ import annotations
 
 import re
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from urllib.parse import urlparse
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -10,7 +11,7 @@ from sqlalchemy.orm import Session
 from app.models.calendar import CalendarBlock
 from app.models.task import Task
 from app.models.user import User
-from app.services.calendar import bump_version
+from app.services.calendar import bump_version, get_or_create_state
 
 ALLOWED_FETCH_HOST_SUFFIXES = (
     "canvas.tamu.edu",
@@ -18,51 +19,135 @@ ALLOWED_FETCH_HOST_SUFFIXES = (
 )
 
 
-def _parse_ics_datetime(value: str) -> datetime | None:
-    raw = value.strip()
-    if raw.endswith("Z"):
-        raw = raw[:-1]
-        fmt = "%Y%m%dT%H%M%S" if "T" in raw else "%Y%m%d"
-        try:
-            return datetime.strptime(raw, fmt).replace(tzinfo=timezone.utc)
-        except ValueError:
-            return None
+def _unfold_ics(text: str) -> list[str]:
+    lines: list[str] = []
+    for raw in (text or "").splitlines():
+        if raw.startswith((" ", "\t")) and lines:
+            lines[-1] += raw[1:]
+        else:
+            lines.append(raw.rstrip("\r"))
+    return lines
+
+
+def _tz(name: str | None, fallback: str) -> timezone | ZoneInfo:
+    candidate = name or fallback or "UTC"
     try:
+        return ZoneInfo(candidate)
+    except ZoneInfoNotFoundError:
+        return timezone.utc
+
+
+def _parse_ics_datetime(value: str, params: dict[str, str], default_tz: str, *, date_as_end: bool = False) -> datetime | None:
+    raw = value.strip()
+    tzid = params.get("TZID")
+    try:
+        if raw.endswith("Z"):
+            body = raw[:-1]
+            fmt = "%Y%m%dT%H%M%S" if "T" in body else "%Y%m%d"
+            return datetime.strptime(body, fmt).replace(tzinfo=timezone.utc)
         if "T" in raw:
-            return datetime.strptime(raw[:15], "%Y%m%dT%H%M%S").replace(tzinfo=timezone.utc)
-        return datetime.strptime(raw[:8], "%Y%m%d").replace(tzinfo=timezone.utc)
+            local = datetime.strptime(raw[:15], "%Y%m%dT%H%M%S")
+            return local.replace(tzinfo=_tz(tzid, default_tz)).astimezone(timezone.utc)
+        day = datetime.strptime(raw[:8], "%Y%m%d")
+        local_tz = _tz(tzid, default_tz)
+        if date_as_end:
+            local = day.replace(hour=23, minute=59, tzinfo=local_tz)
+        else:
+            local = day.replace(tzinfo=local_tz)
+        return local.astimezone(timezone.utc)
     except ValueError:
         return None
 
 
-def parse_ics(text: str) -> list[dict]:
+def _parse_duration(value: str) -> timedelta | None:
+    match = re.fullmatch(
+        r"P(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?)?",
+        (value or "").strip().upper(),
+    )
+    if not match:
+        return None
+    days, hours, minutes, seconds = (int(part or 0) for part in match.groups())
+    delta = timedelta(days=days, hours=hours, minutes=minutes, seconds=seconds)
+    return delta if delta.total_seconds() > 0 else None
+
+
+def _property(line: str) -> tuple[str, dict[str, str], str] | None:
+    if ":" not in line:
+        return None
+    left, value = line.split(":", 1)
+    parts = left.split(";")
+    key = parts[0].upper()
+    params: dict[str, str] = {}
+    for item in parts[1:]:
+        if "=" in item:
+            pkey, pval = item.split("=", 1)
+            params[pkey.upper()] = pval
+    return key, params, value
+
+
+def parse_ics(text: str, *, default_tz: str = "UTC") -> list[dict]:
     events: list[dict] = []
     current: dict | None = None
-    for raw_line in (text or "").splitlines():
-        line = raw_line.strip()
+    for line in _unfold_ics(text):
         if line == "BEGIN:VEVENT":
             current = {}
             continue
         if line == "END:VEVENT":
             if current and current.get("uid") and current.get("title"):
+                if current.get("start_at") and not current.get("end_at") and current.get("duration"):
+                    current["end_at"] = current["start_at"] + current["duration"]
                 events.append(current)
             current = None
             continue
-        if current is None or ":" not in line:
+        if current is None:
             continue
-        key, value = line.split(":", 1)
-        key = key.split(";", 1)[0].upper()
+        parsed = _property(line)
+        if not parsed:
+            continue
+        key, params, value = parsed
         if key == "UID":
             current["uid"] = value.strip()
         elif key == "SUMMARY":
             current["title"] = value.strip()
         elif key == "DTSTART":
-            current["start_at"] = _parse_ics_datetime(value)
+            current["start_at"] = _parse_ics_datetime(value, params, default_tz)
+            current["all_day"] = "T" not in value
         elif key == "DTEND":
-            current["end_at"] = _parse_ics_datetime(value)
+            current["end_at"] = _parse_ics_datetime(value, params, default_tz)
         elif key == "DUE":
-            current["due_at"] = _parse_ics_datetime(value)
+            current["due_at"] = _parse_ics_datetime(value, params, default_tz, date_as_end=True)
+        elif key == "DURATION":
+            current["duration"] = _parse_duration(value)
+        elif key == "RRULE":
+            current["rrule"] = value.strip()
     return events
+
+
+def _expand_event(event: dict, default_tz: str) -> list[dict]:
+    start = event.get("start_at")
+    end = event.get("end_at")
+    rule = event.get("rrule")
+    if not rule or not start or not end or end <= start:
+        return [event]
+    from app.scheduling.timegrid import expand_recurrence
+    from app.scheduling.types import Interval
+
+    horizon_end = start + timedelta(days=120)
+    occurrences = expand_recurrence(
+        Interval(start=start, end=end, title=event["title"], kind="event"),
+        start,
+        horizon_end,
+        rule,
+        tz_name=default_tz,
+    )
+    expanded = []
+    for occ in occurrences:
+        item = dict(event)
+        item["start_at"] = occ.start
+        item["end_at"] = occ.end
+        item["occurrence_id"] = f"{event['uid']}:{occ.start.isoformat()}"
+        expanded.append(item)
+    return expanded or [event]
 
 
 def host_allowed(url: str) -> bool:
@@ -74,55 +159,65 @@ def host_allowed(url: str) -> bool:
 
 
 def import_ics_for_user(db: Session, *, user: User, ics_text: str, source: str = "ics") -> dict:
-    parsed = parse_ics(ics_text)
+    state = get_or_create_state(db, user=user)
+    parsed = parse_ics(ics_text, default_tz=state.timezone)
     created_tasks = 0
     created_blocks = 0
     skipped = 0
-    for event in parsed:
-        uid = event["uid"]
-        existing_task = db.execute(
-            select(Task).where(Task.user_id == user.id, Task.source_type == source, Task.source_ref == uid)
-        ).scalar_one_or_none()
-        existing_block = db.execute(
-            select(CalendarBlock).where(
-                CalendarBlock.user_id == user.id,
-                CalendarBlock.external_calendar_id == source,
-                CalendarBlock.external_event_id == uid,
-            )
-        ).scalar_one_or_none()
-        if existing_task or existing_block:
-            skipped += 1
-            continue
-        start = event.get("start_at")
-        end = event.get("end_at")
-        due = event.get("due_at") or start
-        if start and end and end > start:
-            db.add(
-                CalendarBlock(
-                    user_id=user.id,
-                    kind="event",
-                    title=event["title"][:300],
-                    start_at=start,
-                    end_at=end,
-                    locked=True,
-                    source=source,
-                    external_calendar_id=source,
-                    external_event_id=uid,
+    seen: set[str] = set()
+    for raw in parsed:
+        for event in _expand_event(raw, state.timezone):
+            uid = event.get("occurrence_id") or event["uid"]
+            if uid in seen:
+                skipped += 1
+                continue
+            seen.add(uid)
+            existing_task = db.execute(
+                select(Task).where(Task.user_id == user.id, Task.source_type == source, Task.source_ref == uid)
+            ).scalars().first()
+            existing_block = db.execute(
+                select(CalendarBlock).where(
+                    CalendarBlock.user_id == user.id,
+                    CalendarBlock.external_calendar_id == source,
+                    CalendarBlock.external_event_id == uid,
                 )
-            )
-            created_blocks += 1
-        else:
-            db.add(
-                Task(
-                    user_id=user.id,
-                    title=event["title"][:300],
-                    due_at=due,
-                    source_type=source,
-                    source_ref=uid,
-                    task_type="assignment",
+            ).scalars().first()
+            if existing_task or existing_block:
+                skipped += 1
+                continue
+            start = event.get("start_at")
+            end = event.get("end_at")
+            due = event.get("due_at") or start
+            if start and end and end > start:
+                db.add(
+                    CalendarBlock(
+                        user_id=user.id,
+                        kind="event",
+                        title=event["title"][:300],
+                        start_at=start,
+                        end_at=end,
+                        locked=True,
+                        timezone=state.timezone,
+                        source=source,
+                        external_calendar_id=source,
+                        external_event_id=uid,
+                    )
                 )
-            )
-            created_tasks += 1
+                db.flush()
+                created_blocks += 1
+            else:
+                db.add(
+                    Task(
+                        user_id=user.id,
+                        title=event["title"][:300],
+                        due_at=due,
+                        source_type=source,
+                        source_ref=uid,
+                        task_type="assignment",
+                    )
+                )
+                db.flush()
+                created_tasks += 1
     db.commit()
     if created_tasks or created_blocks:
         bump_version(db, user=user, reason="ics_import")
