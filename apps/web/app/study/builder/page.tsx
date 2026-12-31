@@ -6,19 +6,26 @@ import { apiGet, apiPut, toErrorMessage } from "../../../lib/api";
 
 type Method = { method_id: string; method_version?: number; enabled?: boolean };
 type Stage = { key: string; label: string; methods: Method[] };
-type Template = { id: string; name: string; subject_family: string };
+type Template = { id: string; name: string; subject_family: string; user_id?: string | null; is_default?: boolean };
 type Detail = { id: string; name: string; version: number; stages: Stage[] };
+
+function pickBuilderTemplate(templates: Template[]): Template | undefined {
+  const ownedGeneral = templates.find((t) => t.subject_family === "general" && t.user_id);
+  if (ownedGeneral) return ownedGeneral;
+  return templates.find((t) => t.subject_family === "general" && t.is_default) || templates[0];
+}
 
 export default function StudyBuilderPage() {
   const [detail, setDetail] = useState<Detail | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
 
   useEffect(() => {
     (async () => {
       try {
         const templates = await apiGet<Template[]>("/study-templates");
-        const general = templates.find((t) => t.subject_family === "general") || templates[0];
-        if (general) setDetail(await apiGet<Detail>(`/study-templates/${general.id}`));
+        const chosen = pickBuilderTemplate(templates);
+        if (chosen) setDetail(await apiGet<Detail>(`/study-templates/${chosen.id}`));
       } catch (e) {
         setError(toErrorMessage(e));
       }
@@ -52,7 +59,9 @@ export default function StudyBuilderPage() {
   }
 
   async function save() {
-    if (!detail) return;
+    if (!detail || saving) return;
+    setSaving(true);
+    setError(null);
     try {
       const saved = await apiPut<Detail>(`/study-templates/${detail.id}`, {
         name: detail.name,
@@ -61,16 +70,19 @@ export default function StudyBuilderPage() {
       setDetail(saved);
     } catch (e) {
       setError(toErrorMessage(e));
+    } finally {
+      setSaving(false);
     }
   }
 
-  if (error) return <ErrorState message={error} />;
+  if (!detail && error) return <ErrorState message={error} />;
   if (!detail) return <LoadingState label="Loading builder" />;
 
   return (
     <main style={{ padding: 24 }}>
       <h1>StudyFlow builder</h1>
       <p>Six stages stay in order. Use buttons to reorder; drag is optional later.</p>
+      {error ? <ErrorState message={error} /> : null}
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))", gap: 12 }}>
         {detail.stages.map((stage) => (
           <section key={stage.key} style={{ border: "1px solid #d1d5db", padding: 8 }}>
@@ -94,8 +106,8 @@ export default function StudyBuilderPage() {
           </section>
         ))}
       </div>
-      <button type="button" onClick={() => void save()}>
-        Save new version
+      <button type="button" onClick={() => void save()} disabled={saving}>
+        {saving ? "Saving…" : "Save new version"}
       </button>
     </main>
   );

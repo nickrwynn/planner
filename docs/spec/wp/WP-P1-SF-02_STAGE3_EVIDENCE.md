@@ -5,7 +5,7 @@
 
 | Command | Result |
 | --- | --- |
-| `python3 -m pytest -q` | **173 passed** |
+| `python3 -m pytest -q` | **187 passed** |
 | `pnpm --filter @planner/web typecheck` | success |
 
 | ID | Evidence |
@@ -18,3 +18,6 @@
 | SF-GAT-001 | `test_default_gate_failure_is_targeted_remediation` |
 | SF-DAT-002 | templates saved through API versions |
 | Legacy | `test_legacy_import_preserves_custom_steps` |
+| Validation | `test_invalid_stage_save_is_rejected`, `test_skip_unknown_stage_is_rejected_and_current_stage_advances` |
+| Ownership | `test_execution_rejects_foreign_learning_path` |
+| Save reuse | `test_saving_default_twice_reuses_user_template` |

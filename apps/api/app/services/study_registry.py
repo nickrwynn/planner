@@ -235,9 +235,9 @@ def list_templates(db: Session, *, user: User) -> list[StudyFlowTemplate]:
     ensure_registry(db)
     return list(
         db.execute(
-            select(StudyFlowTemplate).where(
-                (StudyFlowTemplate.user_id.is_(None)) | (StudyFlowTemplate.user_id == user.id)
-            )
+            select(StudyFlowTemplate)
+            .where((StudyFlowTemplate.user_id.is_(None)) | (StudyFlowTemplate.user_id == user.id))
+            .order_by(StudyFlowTemplate.updated_at.desc(), StudyFlowTemplate.created_at.desc())
         )
         .scalars()
         .all()
@@ -343,21 +343,47 @@ def save_template_version(
     stages: list[dict],
     name: str | None = None,
 ) -> dict:
-    template = db.get(StudyFlowTemplate, template_id)
+    template = (
+        db.execute(select(StudyFlowTemplate).where(StudyFlowTemplate.id == template_id).with_for_update())
+        .scalars()
+        .first()
+    )
     if not template or template.user_id not in (None, user.id):
         raise ValueError("Template not found")
     if template.user_id is None:
-        # Copy default into a user-owned template rather than mutating the shared default.
-        template = StudyFlowTemplate(
-            user_id=user.id,
-            name=name or template.name,
-            subject_family=template.subject_family,
-            is_default=False,
-            current_version=1,
+        owned = (
+            db.execute(
+                select(StudyFlowTemplate)
+                .where(
+                    StudyFlowTemplate.user_id == user.id,
+                    StudyFlowTemplate.subject_family == template.subject_family,
+                    StudyFlowTemplate.is_default.is_(False),
+                )
+                .order_by(StudyFlowTemplate.updated_at.desc())
+                .with_for_update()
+            )
+            .scalars()
+            .first()
         )
-        db.add(template)
-        db.flush()
-        next_version = 1
+        if owned:
+            template = owned
+            next_version = template.current_version + 1
+            template.current_version = next_version
+            if name:
+                template.name = name
+            db.add(template)
+        else:
+            # Copy default into a user-owned template rather than mutating the shared default.
+            template = StudyFlowTemplate(
+                user_id=user.id,
+                name=name or template.name,
+                subject_family=template.subject_family,
+                is_default=False,
+                current_version=1,
+            )
+            db.add(template)
+            db.flush()
+            next_version = 1
     else:
         next_version = template.current_version + 1
         template.current_version = next_version
@@ -375,7 +401,7 @@ def save_template_version(
     for stage in stages:
         stage_key = stage.get("key")
         if stage_key not in allowed:
-            raise ValueError(f"Unknown stage {stage_key}")
+            raise ValueError(f"Invalid stage {stage_key}")
         for idx, method in enumerate(stage.get("methods") or []):
             db.add(
                 StudyFlowTemplateMethod(
@@ -415,7 +441,9 @@ def restore_template_version(db: Session, *, user: User, template_id: UUID, vers
     # Rebuild stages from the requested version's methods.
     methods = list(
         db.execute(
-            select(StudyFlowTemplateMethod).where(StudyFlowTemplateMethod.template_version_id == old.id)
+            select(StudyFlowTemplateMethod)
+            .where(StudyFlowTemplateMethod.template_version_id == old.id)
+            .order_by(StudyFlowTemplateMethod.stage_key, StudyFlowTemplateMethod.sort_order)
         )
         .scalars()
         .all()
@@ -452,6 +480,10 @@ def start_execution(
     template = db.get(StudyFlowTemplate, template_id)
     if not template or template.user_id not in (None, user.id):
         raise ValueError("Template not found")
+    if learning_path_id is not None:
+        path = db.get(LearningPath, learning_path_id)
+        if path is None or path.user_id != user.id:
+            raise ValueError("Learning path not found")
     run = StudyFlowExecution(
         user_id=user.id,
         learning_path_id=learning_path_id,
@@ -474,9 +506,22 @@ def skip_stage(db: Session, *, user: User, execution_id: UUID, stage_key: str) -
     run = db.get(StudyFlowExecution, execution_id)
     if not run or run.user_id != user.id:
         raise ValueError("Execution not found")
+    allowed = {key for key, _ in STAGES}
+    if stage_key not in allowed:
+        raise ValueError(f"Invalid stage {stage_key}")
     states = dict(run.stage_states_json or {})
     states[stage_key] = "skipped"
     run.stage_states_json = states
+    if run.current_stage_key == stage_key:
+        keys = [key for key, _ in STAGES]
+        next_key = None
+        for key in keys[keys.index(stage_key) + 1 :]:
+            if states.get(key) not in {"skipped", "completed"}:
+                next_key = key
+                break
+        if next_key:
+            run.current_stage_key = next_key
+            run.current_method_index = 0
     db.add(run)
     db.commit()
     db.refresh(run)
@@ -531,8 +576,7 @@ def import_legacy_template(db: Session, *, user: User, steps: list[dict], name: 
         current_version=0,
     )
     db.add(template)
-    db.commit()
-    db.refresh(template)
+    db.flush()
     return save_template_version(
         db,
         user=user,

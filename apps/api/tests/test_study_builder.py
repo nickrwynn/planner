@@ -57,6 +57,60 @@ def test_legacy_import_preserves_custom_steps(client):
     assert "quiz" in methods
 
 
+def test_invalid_stage_save_is_rejected(client):
+    general = _general_template(client)
+    detail = client.get(f"/study-templates/{general['id']}").json()
+    stages = [{"key": stage["key"], "methods": stage["methods"]} for stage in detail["stages"]]
+    stages.append({"key": "not_a_stage", "methods": []})
+    res = client.put(f"/study-templates/{general['id']}", json={"name": "Bad", "stages": stages})
+    assert res.status_code == 422
+
+
+def test_skip_unknown_stage_is_rejected_and_current_stage_advances(client):
+    general = _general_template(client)
+    started = client.post("/study-executions", json={"template_id": general["id"]}).json()
+    bad = client.post(f"/study-executions/{started['id']}/skip-stage", json={"stage_key": "nope"})
+    assert bad.status_code == 422
+    skipped = client.post(f"/study-executions/{started['id']}/skip-stage", json={"stage_key": "orientation"})
+    assert skipped.status_code == 200
+    assert skipped.json()["current_stage_key"] == "acquisition"
+
+
+def test_execution_rejects_foreign_learning_path(client, db_session):
+    from app.models.user import User
+
+    owner = User(email="exec-owner@test.dev", name="owner")
+    other = User(email="exec-other@test.dev", name="other")
+    db_session.add_all([owner, other])
+    db_session.commit()
+    db_session.refresh(owner)
+    db_session.refresh(other)
+    path = client.post(
+        "/learning-paths",
+        json={"title": "Owner path"},
+        headers={"X-User-Id": str(owner.id)},
+    ).json()
+    general = _general_template(client)
+    res = client.post(
+        "/study-executions",
+        json={"template_id": general["id"], "learning_path_id": path["id"]},
+        headers={"X-User-Id": str(other.id)},
+    )
+    assert res.status_code == 404
+
+
+def test_saving_default_twice_reuses_user_template(client):
+    general = _general_template(client)
+    detail = client.get(f"/study-templates/{general['id']}").json()
+    stages = [{"key": stage["key"], "methods": stage["methods"]} for stage in detail["stages"]]
+    first = client.put(f"/study-templates/{general['id']}", json={"name": "Mine", "stages": stages}).json()
+    second = client.put(f"/study-templates/{general['id']}", json={"name": "Mine again", "stages": stages}).json()
+    assert first["id"] == second["id"]
+    assert second["version"] == first["version"] + 1
+    listed = [t for t in client.get("/study-templates").json() if t["subject_family"] == "general" and t["user_id"]]
+    assert len(listed) == 1
+
+
 def test_nl_template_proposal_is_not_saved(client):
     before = client.get("/study-templates").json()
     proposed = client.post(

@@ -64,6 +64,7 @@ def list_study_templates(db: Session = Depends(get_db_from_request), user=Depend
             "name": t.name,
             "subject_family": t.subject_family,
             "is_default": t.is_default,
+            "user_id": str(t.user_id) if t.user_id else None,
             "version": t.current_version,
         }
         for t in registry.list_templates(db, user=user)
@@ -167,7 +168,8 @@ def save_study_template(
             db, user=user, template_id=template_id, stages=payload.stages, name=payload.name
         )
     except ValueError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
+        status = 404 if "not found" in str(exc).lower() else 422
+        raise HTTPException(status_code=status, detail=str(exc)) from exc
 
 
 @router.post("/study-templates/{template_id}/restore/{version}")
@@ -219,8 +221,13 @@ def skip_execution_stage(
     try:
         run = registry.skip_stage(db, user=user, execution_id=execution_id, stage_key=payload.stage_key)
     except ValueError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
-    return {"id": str(run.id), "stage_states": run.stage_states_json}
+        status = 404 if "not found" in str(exc).lower() else 422
+        raise HTTPException(status_code=status, detail=str(exc)) from exc
+    return {
+        "id": str(run.id),
+        "stage_states": run.stage_states_json,
+        "current_stage_key": run.current_stage_key,
+    }
 
 
 @router.post("/study-gates/failure")
