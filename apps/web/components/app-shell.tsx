@@ -3,7 +3,7 @@
 import { usePathname } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 import LoginForm from "../app/login/login-form";
-import { getStoredAccessToken, isBearerAuthMode } from "../lib/auth";
+import { AUTH_TOKEN_KEY, AUTH_USER_KEY, getStoredAccessToken, isBearerAuthMode } from "../lib/auth";
 import {
   checkStoredSession,
   consumeSessionInvalidated,
@@ -16,6 +16,10 @@ import { InputModeProvider } from "./pen-keyboard-bridge";
 
 type SessionGate = "boot" | "login" | "ready" | "unavailable";
 
+function isAuthStorageKey(key: string | null): boolean {
+  return key == null || key === AUTH_TOKEN_KEY || key === AUTH_USER_KEY;
+}
+
 export function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const path = pathname || "/";
@@ -27,6 +31,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const [recoveryNotice, setRecoveryNotice] = useState<string | null>(null);
   const [unavailableMessage, setUnavailableMessage] = useState(SESSION_UNAVAILABLE_MESSAGE);
   const validateSeq = useRef(0);
+  const gateRef = useRef(gate);
+  gateRef.current = gate;
 
   const validateSession = useCallback(async () => {
     const seq = ++validateSeq.current;
@@ -42,7 +48,11 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       setGate("login");
       return;
     }
-    setGate("boot");
+    // Keep the signed-in shell mounted during later rechecks so navigation and
+    // cross-tab storage writes do not flash the boot screen.
+    if (gateRef.current !== "ready") {
+      setGate("boot");
+    }
     const result = await checkStoredSession();
     if (seq !== validateSeq.current) return;
     if (result.status === "authenticated") {
@@ -61,16 +71,20 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     void validateSession();
-    const sync = () => {
+    const onAuthChanged = () => {
       void validateSession();
     };
-    window.addEventListener("aos-auth-changed", sync);
-    window.addEventListener("storage", sync);
-    return () => {
-      window.removeEventListener("aos-auth-changed", sync);
-      window.removeEventListener("storage", sync);
+    const onStorage = (event: StorageEvent) => {
+      if (!isAuthStorageKey(event.key)) return;
+      void validateSession();
     };
-  }, [validateSession, path]);
+    window.addEventListener("aos-auth-changed", onAuthChanged);
+    window.addEventListener("storage", onStorage);
+    return () => {
+      window.removeEventListener("aos-auth-changed", onAuthChanged);
+      window.removeEventListener("storage", onStorage);
+    };
+  }, [validateSession]);
 
   if (bearer && !isOauthDone && gate === "boot") {
     return (

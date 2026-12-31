@@ -1,5 +1,7 @@
-const TOKEN_KEY = "aos_access_token";
-const USER_KEY = "aos_auth_user";
+export const AUTH_TOKEN_KEY = "aos_access_token";
+export const AUTH_USER_KEY = "aos_auth_user";
+const TOKEN_KEY = AUTH_TOKEN_KEY;
+const USER_KEY = AUTH_USER_KEY;
 
 export type AuthUser = {
   id: string;

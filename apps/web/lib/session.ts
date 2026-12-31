@@ -68,8 +68,11 @@ export function handleUnauthorizedResponse(
   if (!isStudyFlowsSessionFailure(status, detail)) return false;
   if (request.generation !== getSessionGeneration()) return false;
   const current = getStoredAccessToken();
-  if (request.token && current && request.token !== current) return false;
-  if (!current && !request.token) return false;
+  // Only the session that actually sent the failed request may be cleared.
+  // A tokenless request must not wipe a login that completed afterwards,
+  // including a login in another tab where generation is independent.
+  if (request.token !== current) return false;
+  if (!current) return false;
   sessionInvalidated = true;
   clearAuthSession();
   return true;
@@ -100,6 +103,7 @@ export async function checkStoredSession(
 ): Promise<SessionCheckResult> {
   const token = getStoredAccessToken();
   if (!token) return { status: "missing" };
+  const request = captureSessionRequestContext();
 
   let res: Response;
   try {
@@ -117,6 +121,9 @@ export async function checkStoredSession(
       if (!user?.id || !user?.email) {
         return { status: "unavailable", message: SESSION_UNAVAILABLE_MESSAGE };
       }
+      if (getStoredAccessToken() !== token) {
+        return checkStoredSession(fetchImpl);
+      }
       updateStoredAuthUser(user);
       return { status: "authenticated", user };
     } catch {
@@ -126,10 +133,13 @@ export async function checkStoredSession(
 
   if (res.status === 401) {
     const detail = await readDetail(res);
-    handleUnauthorizedResponse(401, detail || "Invalid bearer token", captureSessionRequestContext());
-    if (getStoredAccessToken()) {
+    handleUnauthorizedResponse(401, detail || "Invalid bearer token", request);
+    if (getStoredAccessToken() && getStoredAccessToken() !== token) {
       // Stale 401 after a newer login: keep the current session and re-check.
       return checkStoredSession(fetchImpl);
+    }
+    if (getStoredAccessToken() === token) {
+      return { status: "unavailable", message: SESSION_UNAVAILABLE_MESSAGE };
     }
     return { status: "invalid" };
   }

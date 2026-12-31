@@ -158,6 +158,36 @@ await test("T-AUTH-01-012 stale 401 after new login keeps new session", async ()
   assert.equal(auth.getStoredAccessToken(), "new-token");
 });
 
+await test("T-AUTH-01-012b stale boot 401 does not clear a newer login", async () => {
+  auth.setAuthSession("old-token", { id: "u1", email: "a@test.dev" });
+  let release;
+  const pending = new Promise((resolve) => {
+    release = resolve;
+  });
+  const check = session.checkStoredSession(async (_url, init) => {
+    await pending;
+    const header = init?.headers?.Authorization;
+    if (header === "Bearer new-token") {
+      return jsonResponse(200, { id: "u1", email: "a@test.dev", name: "A" });
+    }
+    return jsonResponse(401, { detail: "Invalid bearer token" });
+  });
+  auth.setAuthSession("new-token", { id: "u1", email: "a@test.dev" });
+  release();
+  const result = await check;
+  assert.equal(auth.getStoredAccessToken(), "new-token");
+  assert.equal(result.status, "authenticated");
+});
+
+await test("T-AUTH-01-012c tokenless 401 does not clear a later login", async () => {
+  const request = session.captureSessionRequestContext();
+  assert.equal(request.token, null);
+  auth.setAuthSession("new-token", { id: "u1", email: "a@test.dev" });
+  const cleared = session.handleUnauthorizedResponse(401, "Missing bearer token", request);
+  assert.equal(cleared, false);
+  assert.equal(auth.getStoredAccessToken(), "new-token");
+});
+
 await test("StudyFlows session 401 clears current session", async () => {
   auth.setAuthSession("good-token", { id: "u1", email: "a@test.dev" });
   const request = session.captureSessionRequestContext();
