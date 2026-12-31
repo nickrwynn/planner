@@ -119,6 +119,53 @@ def test_download_strips_credentials_for_other_allowlisted_host(monkeypatch):
     assert seen == [None]
 
 
+def test_api_redirect_allows_https_upgrade_and_strips_credentials(monkeypatch):
+    seen: list[tuple[str, str | None]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append((str(request.url), request.headers.get("authorization")))
+        if request.url.scheme == "http":
+            return httpx.Response(302, headers={"Location": "https://canvas.tamu.edu/api/v1/users/self"})
+        return httpx.Response(200, json={"id": 1})
+
+    _patch_httpx(monkeypatch, handler)
+    client = CanvasClient(base_url="http://canvas.tamu.edu", access_token="tok")
+    assert client.get_json("/api/v1/users/self") == {"id": 1}
+    assert seen[0][1] == "Bearer tok"
+    assert seen[1][0].startswith("https://canvas.tamu.edu/")
+    assert seen[1][1] is None
+
+
+def test_download_rejects_non_s3_amazonaws_redirect(monkeypatch):
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.host == "canvas.tamu.edu":
+            return httpx.Response(302, headers={"Location": "https://evil.example.amazonaws.com/secret"})
+        return httpx.Response(200, content=b"nope")
+
+    _patch_httpx(monkeypatch, handler)
+    client = CanvasClient(base_url="https://canvas.tamu.edu", access_token="tok")
+    with pytest.raises(CanvasAPIError, match="allowlist"):
+        client.download_bytes("https://canvas.tamu.edu/files/1/download")
+
+
+def test_download_follows_standard_s3_redirect_without_credentials(monkeypatch):
+    seen: list[tuple[str, str | None]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append((str(request.url), request.headers.get("authorization")))
+        if request.url.host == "canvas.tamu.edu":
+            return httpx.Response(
+                302,
+                headers={"Location": "https://inst-fs.s3.us-east-1.amazonaws.com/files/notes.pdf"},
+            )
+        return httpx.Response(200, content=b"s3-bytes")
+
+    _patch_httpx(monkeypatch, handler)
+    client = CanvasClient(base_url="https://canvas.tamu.edu", access_token="tok")
+    assert client.download_bytes("https://canvas.tamu.edu/files/1/download") == b"s3-bytes"
+    assert seen[1][1] is None
+
+
 def test_download_redirect_limit_raises_canvas_error(monkeypatch):
     def handler(request: httpx.Request) -> httpx.Response:
         return httpx.Response(302, headers={"Location": "https://canvas.tamu.edu/files/next"})

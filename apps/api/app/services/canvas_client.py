@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from typing import Any
 from urllib.parse import urljoin, urlparse
 
@@ -65,11 +66,14 @@ def canvas_storage_host_allowed(host: str) -> bool:
     for suffix in storage_suffixes:
         if hostname.endswith(suffix) or hostname == suffix[1:]:
             return True
-    if hostname == "s3.amazonaws.com" or hostname.endswith(".s3.amazonaws.com"):
-        return True
-    if ".s3." in hostname and hostname.endswith(".amazonaws.com"):
-        return True
-    return False
+    # Canvas file downloads redirect to signed S3 URLs. Accept only standard
+    # S3 endpoint hostnames, and only as a later download hop.
+    return bool(
+        re.fullmatch(
+            r"(?:[a-z0-9][a-z0-9.-]*\.)?s3(?:[.-](?:dualstack\.)?[a-z0-9-]+)?\.amazonaws\.com",
+            hostname,
+        )
+    )
 
 
 def assert_canvas_url_allowed(url: str, *, base_url: str | None = None) -> str:
@@ -178,8 +182,13 @@ class CanvasClient:
     def _request(self, client: httpx.Client, method: str, url: str, **kwargs) -> httpx.Response:
         current = url
         headers = dict(kwargs.pop("headers", self._headers()))
-        for _ in range(5):
-            assert_canvas_url_allowed(current, base_url=self.base_url)
+        assert_canvas_url_allowed(current, base_url=self.base_url)
+        for hop in range(5):
+            if hop:
+                # Later hops may upgrade HTTP to HTTPS or move to another
+                # allowlisted Canvas host. Credentials stay on the connected origin.
+                assert_canvas_url_allowed(current)
+                headers = self._headers_for_url(current)
             res = client.request(method, current, headers=headers, **kwargs)
             if res.status_code not in {301, 302, 303, 307, 308}:
                 return res
@@ -188,8 +197,6 @@ class CanvasClient:
                 return res
             nxt = urljoin(current, location)
             assert_canvas_url_allowed(nxt)
-            if not _same_origin(nxt, self.base_url):
-                headers = {k: v for k, v in headers.items() if k.lower() not in {"authorization", "cookie"}}
             current = nxt
             method = "GET"
             kwargs.pop("params", None)
