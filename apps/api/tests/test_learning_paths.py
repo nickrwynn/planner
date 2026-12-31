@@ -265,6 +265,59 @@ def test_canvas_collapse_keeps_children_moved_to_kept_course(db_session):
     assert notebook.learning_path_id == keep_path.id
 
 
+def test_canvas_collapse_merges_duplicate_study_flows(db_session):
+    from datetime import UTC, datetime, timedelta
+
+    from app.models.study_flow import StudyFlow, StudyFlowRun
+    from app.services.canvas_sync import _collapse_duplicate_canvas_courses
+
+    user = _mk_user(db_session, "collapse-flow@test.dev")
+    older = datetime.now(UTC) - timedelta(days=1)
+    keep = Course(
+        user_id=user.id,
+        name="Keep Canvas",
+        source_type="canvas",
+        source_ref="canvas-flow",
+        created_at=older,
+    )
+    dup = Course(
+        user_id=user.id,
+        name="Dup Canvas",
+        source_type="canvas",
+        source_ref="canvas-flow",
+    )
+    db_session.add_all([keep, dup])
+    db_session.commit()
+    db_session.refresh(keep)
+    db_session.refresh(dup)
+    keep_flow = StudyFlow(user_id=user.id, course_id=keep.id, name="Keep flow", template_key="default_retrieval")
+    dup_flow = StudyFlow(user_id=user.id, course_id=dup.id, name="Dup flow", template_key="default_retrieval")
+    db_session.add_all([keep_flow, dup_flow])
+    db_session.commit()
+    db_session.refresh(keep_flow)
+    db_session.refresh(dup_flow)
+    run = StudyFlowRun(
+        user_id=user.id,
+        flow_id=dup_flow.id,
+        current_step_key="read",
+        status="in_progress",
+        started_at=datetime.now(UTC),
+    )
+    db_session.add(run)
+    db_session.commit()
+    db_session.refresh(run)
+
+    removed = _collapse_duplicate_canvas_courses(db_session, user=user)
+    db_session.commit()
+    db_session.refresh(run)
+    db_session.refresh(keep_flow)
+
+    assert removed == 1
+    assert db_session.get(StudyFlow, dup_flow.id) is None
+    assert keep_flow.course_id == keep.id
+    assert run.flow_id == keep_flow.id
+
+
 def test_ensure_path_links_resources_left_unattached(db_session):
     user = _mk_user(db_session, "unlinked-canvas@test.dev")
     course = Course(user_id=user.id, name="Partial sync", source_type="canvas", source_ref="partial-1")

@@ -392,7 +392,7 @@ def _collapse_duplicate_canvas_courses(db: Session, *, user: User) -> int:
     """Keep one course per Canvas id; re-point children and delete extras."""
     from app.models.notebook import Notebook
     from app.models.resource import Resource
-    from app.models.study_flow import StudyFlow
+    from app.models.study_flow import StudyFlow, StudyFlowRun
 
     rows = (
         db.execute(
@@ -417,7 +417,7 @@ def _collapse_duplicate_canvas_courses(db: Session, *, user: User) -> int:
         for dup in group:
             if dup.id == keep.id:
                 continue
-            for model in (Resource, Task, Notebook, StudyFlow):
+            for model in (Resource, Task, Notebook):
                 kids = (
                     db.execute(select(model).where(model.user_id == user.id, model.course_id == dup.id))
                     .scalars()
@@ -426,6 +426,37 @@ def _collapse_duplicate_canvas_courses(db: Session, *, user: User) -> int:
                 for kid in kids:
                     kid.course_id = keep.id
                     db.add(kid)
+            keep_flows = {
+                flow.template_key: flow
+                for flow in db.execute(
+                    select(StudyFlow).where(StudyFlow.user_id == user.id, StudyFlow.course_id == keep.id)
+                )
+                .scalars()
+                .all()
+            }
+            dup_flows = (
+                db.execute(select(StudyFlow).where(StudyFlow.user_id == user.id, StudyFlow.course_id == dup.id))
+                .scalars()
+                .all()
+            )
+            for flow in dup_flows:
+                existing = keep_flows.get(flow.template_key)
+                if existing is None:
+                    flow.course_id = keep.id
+                    db.add(flow)
+                    keep_flows[flow.template_key] = flow
+                    continue
+                # Same template already exists on the kept course; move runs, then drop the duplicate flow.
+                runs = (
+                    db.execute(select(StudyFlowRun).where(StudyFlowRun.flow_id == flow.id))
+                    .scalars()
+                    .all()
+                )
+                for run in runs:
+                    run.flow_id = existing.id
+                    db.add(run)
+                db.flush()
+                db.delete(flow)
             # Sessions disable autoflush, so persist the move before archive queries the duplicate.
             db.flush()
             archive_path_for_deleted_course(db, course=dup)
