@@ -1299,8 +1299,9 @@ def build_problem_from_learning(
             mapped_sessions.append(session)
             continue
         # Drop unlocked sittings whose learning demand is gone: a covering task,
-        # a finished run, or released review time. Completed sittings stay as history.
-        if key not in live_learning_ids and not session.locked and not session.completed:
+        # a finished run, or released review time. Keep completed and in-progress sittings.
+        in_progress = ensure_utc(session.start) <= now < ensure_utc(session.end)
+        if key not in live_learning_ids and not session.locked and not session.completed and not in_progress:
             continue
         mapped_sessions.append(replace(session, task_id=session.task_id or key))
     problem.existing_sessions = mapped_sessions

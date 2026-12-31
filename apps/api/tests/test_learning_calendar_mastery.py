@@ -141,7 +141,7 @@ def test_release_proposal_drops_future_review_session(client, db_session):
         "/learning/events",
         json={"concept_id": concept["id"], "event_type": "assessment_failed", "outcome": "failed"},
     )
-    start = datetime.now(timezone.utc)
+    start = datetime.now(timezone.utc) + timedelta(hours=3)
     first = client.post(
         "/calendar/from-learning/mastery",
         json={"horizon_start": start.isoformat(), "horizon_end": (start + timedelta(days=2)).isoformat(), "scope": "week"},
@@ -160,8 +160,8 @@ def test_release_proposal_drops_future_review_session(client, db_session):
     released = client.post(
         "/calendar/from-learning/mastery",
         json={
-            "horizon_start": datetime.now(timezone.utc).isoformat(),
-            "horizon_end": (datetime.now(timezone.utc) + timedelta(days=2)).isoformat(),
+            "horizon_start": start.isoformat(),
+            "horizon_end": (start + timedelta(days=2)).isoformat(),
             "scope": "week",
         },
     )
@@ -171,6 +171,97 @@ def test_release_proposal_drops_future_review_session(client, db_session):
     assert body["count"] >= 1
     for alt in body["alternatives"]:
         assert not any(session["title"] == "Review session" for session in alt["sessions"])
+
+
+def test_release_keeps_in_progress_review(client, db_session):
+    from uuid import UUID
+    from app.models.calendar import CalendarBlock
+    from app.models.learning import LearnerState
+
+    concept = client.post("/learning/graph/nodes", json={"node_type": "concept", "title": "Matrices"}).json()
+    client.post(
+        "/learning/events",
+        json={"concept_id": concept["id"], "event_type": "assessment_failed", "outcome": "failed"},
+    )
+    start = datetime.now(timezone.utc)
+    first = client.post(
+        "/calendar/from-learning/mastery",
+        json={"horizon_start": start.isoformat(), "horizon_end": (start + timedelta(days=2)).isoformat(), "scope": "week"},
+    )
+    assert first.status_code == 200
+    assert client.post(f"/calendar/proposals/{first.json()['alternatives'][0]['id']}/approve").status_code == 200
+    review = next(block for block in client.get("/calendar/blocks").json() if block["title"] == "Review session")
+    row = db_session.get(CalendarBlock, UUID(review["id"]))
+    row.start_at = datetime.now(timezone.utc) - timedelta(minutes=10)
+    row.end_at = datetime.now(timezone.utc) + timedelta(minutes=20)
+    db_session.add(row)
+    state = db_session.query(LearnerState).filter(LearnerState.concept_id == UUID(concept["id"])).one()
+    state.mastery = 0.95
+    state.retention = 0.99
+    state.last_review_at = datetime.now(timezone.utc)
+    state.stability_hours = 240.0
+    db_session.add(state)
+    db_session.commit()
+    released = client.post(
+        "/calendar/from-learning/mastery",
+        json={
+            "horizon_start": (datetime.now(timezone.utc) - timedelta(minutes=15)).isoformat(),
+            "horizon_end": (datetime.now(timezone.utc) + timedelta(days=2)).isoformat(),
+            "scope": "week",
+        },
+    )
+    assert released.status_code == 200
+    body = released.json()
+    assert any(item["kind"] == "release_time" for item in body["demand"]["items"])
+    assert body["count"] >= 1
+    for alt in body["alternatives"]:
+        assert any(session["title"] == "Review session" for session in alt["sessions"])
+
+
+def test_stale_release_draft_does_not_delete_needed_review(client, db_session):
+    from uuid import UUID
+    from app.models.learning import LearnerState
+
+    concept = client.post("/learning/graph/nodes", json={"node_type": "concept", "title": "Sequences"}).json()
+    client.post(
+        "/learning/events",
+        json={"concept_id": concept["id"], "event_type": "assessment_failed", "outcome": "failed"},
+    )
+    start = datetime.now(timezone.utc) + timedelta(hours=3)
+    first = client.post(
+        "/calendar/from-learning/mastery",
+        json={"horizon_start": start.isoformat(), "horizon_end": (start + timedelta(days=2)).isoformat(), "scope": "week"},
+    )
+    assert client.post(f"/calendar/proposals/{first.json()['alternatives'][0]['id']}/approve").status_code == 200
+    state = db_session.query(LearnerState).filter(LearnerState.concept_id == UUID(concept["id"])).one()
+    state.mastery = 0.95
+    state.retention = 0.99
+    state.last_review_at = datetime.now(timezone.utc)
+    state.stability_hours = 240.0
+    db_session.add(state)
+    db_session.commit()
+    released = client.post(
+        "/calendar/from-learning/mastery",
+        json={
+            "horizon_start": start.isoformat(),
+            "horizon_end": (start + timedelta(days=2)).isoformat(),
+            "scope": "week",
+        },
+    )
+    assert released.status_code == 200
+    assert released.json()["count"] >= 1
+    draft_id = released.json()["alternatives"][0]["id"]
+    state = db_session.query(LearnerState).filter(LearnerState.concept_id == UUID(concept["id"])).one()
+    state.mastery = 0.4
+    state.retention = 0.4
+    state.last_review_at = datetime.now(timezone.utc) - timedelta(days=8)
+    state.stability_hours = 24.0
+    db_session.add(state)
+    db_session.commit()
+    approved = client.post(f"/calendar/proposals/{draft_id}/approve")
+    assert approved.status_code == 409
+    assert approved.json()["detail"] == "STALE_PROPOSAL"
+    assert any(block["title"] == "Review session" for block in client.get("/calendar/blocks").json())
 
 
 def test_overlapping_commitment_moves_unlocked_review(client):
