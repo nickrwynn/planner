@@ -226,6 +226,16 @@ def test_nl_parser_rejects_negated_familiarity_and_keeps_spec_fields(client):
         json={"message": "I want to learn FPGA development. I am unfamiliar with Verilog."},
     ).json()
     assert not unfamiliar["prior_knowledge"]
+    hedged = client.post(
+        "/learning-paths/draft-from-nl",
+        json={"message": "I want to learn FPGA development. I am not really familiar with Verilog."},
+    ).json()
+    assert not hedged["prior_knowledge"]
+    unsure = client.post(
+        "/learning-paths/draft-from-nl",
+        json={"message": "I want to learn FPGA development. I am not sure I know Verilog."},
+    ).json()
+    assert not unsure["prior_knowledge"]
     spec = client.post("/learning-paths/draft-from-nl", json={"message": FPGA_NUMERIC}).json()
     assert spec["prior_knowledge"] == "C++ and computer architecture"
     multiline = client.post(

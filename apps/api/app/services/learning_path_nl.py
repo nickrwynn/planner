@@ -96,9 +96,12 @@ def parse_path_request(message: str) -> PathDraft:
         weekly_minutes = 10080
         hours = 10080 / 60
     prior = None
-    know = _KNOW_RE.search(text)
-    if know:
+    for know in _KNOW_RE.finditer(text):
+        prefix = text[max(0, know.start() - 32) : know.start()].lower()
+        if re.search(r"\bnot\b(?:\s+\w+){0,3}\s*$", prefix) or prefix.endswith("un"):
+            continue
         prior = know.group(1).strip(" .,")
+        break
     prerequisites: list[str] = []
     limited = _LIMITED_RE.search(text)
     if limited:
