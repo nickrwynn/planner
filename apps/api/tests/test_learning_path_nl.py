@@ -100,6 +100,21 @@ def test_nl_parser_keeps_abbreviations_and_safe_kinds(client):
     ).json()
     assert "Node.js" in (prior["prior_knowledge"] or "")
     assert "U.S. history" in (prior["prior_knowledge"] or "")
+    titled = client.post(
+        "/learning-paths/draft-from-nl",
+        json={"message": "I want to learn U.S. History. I can dedicate 6 hours per week."},
+    ).json()
+    assert titled["title"] == "U.S. History"
+    safety = client.post(
+        "/learning-paths/draft-from-nl",
+        json={"message": "I want to learn A.I. Safety."},
+    ).json()
+    assert safety["title"] == "A.I. Safety"
+    known = client.post(
+        "/learning-paths/draft-from-nl",
+        json={"message": "I want to learn APIs. I already know U.S. History and C++."},
+    ).json()
+    assert "U.S. History" in (known["prior_knowledge"] or "")
 
 
 def test_nl_enrichment_falls_back_on_non_object_json(client, monkeypatch):

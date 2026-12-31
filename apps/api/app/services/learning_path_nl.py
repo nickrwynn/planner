@@ -11,7 +11,7 @@ from app.ai.untrusted import UNTRUSTED_SYSTEM_RULE, wrap_untrusted_source
 
 
 _LEARN_RE = re.compile(
-    r"(?:i want to |i'd like to |help me )?(?:learn|study|prepare for)\s+(.+?)(?:\.(?=(?-i:\s+[A-Z])|\s*$)|[\n\r]|$)",
+    r"(?:i want to |i'd like to |help me )?(?:learn|study|prepare for)\s+(.+?)(?:(?<!(?-i:\b[A-Z]))\.(?=(?-i:\s+[A-Z])|\s*$)|[\n\r]|$)",
     re.IGNORECASE,
 )
 _HOURS_RE = re.compile(
@@ -35,7 +35,7 @@ _WORD_HOURS_RE = re.compile(
     re.IGNORECASE,
 )
 _KNOW_RE = re.compile(
-    r"(?:i already know|i know|(?<!not )(?<!un)familiar with)\s+(.+?)(?:\.(?=(?-i:\s+[A-Z])|\s*$)| but |[\n\r]|$)",
+    r"(?:i already know|i know|(?<!not )(?<!un)familiar with)\s+(.+?)(?:(?<!(?-i:\b[A-Z]))\.(?=(?-i:\s+[A-Z])|\s*$)| but |[\n\r]|$)",
     re.IGNORECASE,
 )
 ALLOWED_KINDS = {
