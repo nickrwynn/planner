@@ -6,7 +6,7 @@
 **Plan:** [`WP-P2-COM-01_STAGE1_PLAN.md`](WP-P2-COM-01_STAGE1_PLAN.md)  
 **Date:** 2026-12-31
 
-Candidate SHA is the commit that contains this file. Record the PR head SHA after push.
+Implementation commit before this evidence SHA stamp: `3e0e4bfc2f3b798fde868094168c23ba673efbdc`. The PR head SHA is the candidate after this evidence update.
 
 ## Commands and results
 
