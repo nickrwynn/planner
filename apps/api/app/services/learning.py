@@ -124,7 +124,9 @@ def record_event(db: Session, *, user: User, data: LearningEventCreate) -> Learn
     return event
 
 
-def rebuild_state(db: Session, *, user: User, concept_id: UUID, commit: bool = True) -> LearnerState:
+def rebuild_state(
+    db: Session, *, user: User, concept_id: UUID, commit: bool = True, _attempt: int = 0
+) -> LearnerState:
     node = get_node(db, user=user, concept_id=concept_id) if False else get_node(db, user=user, node_id=concept_id)
     events = list(
         db.execute(
@@ -200,17 +202,21 @@ def rebuild_state(db: Session, *, user: User, concept_id: UUID, commit: bool = T
             db.flush()
     except IntegrityError:
         # Nested rollback keeps a flushed learning event in the outer transaction.
+        if state in db:
+            db.expunge(state)
         existing = db.execute(
             select(LearnerState).where(LearnerState.user_id == user.id, LearnerState.concept_id == concept_id)
         ).scalar_one_or_none()
-        if existing is None:
+        if existing is None or _attempt >= 3:
             raise
-        return rebuild_state(db, user=user, concept_id=concept_id, commit=commit)
+        return rebuild_state(db, user=user, concept_id=concept_id, commit=commit, _attempt=_attempt + 1)
     latest_count = db.execute(
         select(LearningEvent.id).where(LearningEvent.user_id == user.id, LearningEvent.concept_id == concept_id)
     ).all()
     if len(latest_count) != len(events):
-        return rebuild_state(db, user=user, concept_id=concept_id, commit=commit)
+        if _attempt >= 3:
+            raise RuntimeError("learner state rebuild did not stabilize")
+        return rebuild_state(db, user=user, concept_id=concept_id, commit=commit, _attempt=_attempt + 1)
     if commit:
         db.commit()
         db.refresh(state)
