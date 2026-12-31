@@ -3,6 +3,7 @@
 **Package:** `WP-P0-AUTH-01`  
 **Plan:** [`WP-P0-AUTH-01_STAGE1_PLAN.md`](WP-P0-AUTH-01_STAGE1_PLAN.md)  
 **Candidate branch:** `cursor/wp-p0-auth-01-254e`  
+**Rebased onto:** `a4c17f4` (`WP-P0-CI-01`)  
 **Evidence date:** 2026-12-31  
 **Do not treat unexecuted CI jobs as passed.**
 
@@ -29,6 +30,7 @@ Environment: Linux, Python 3.12.3, Node v24.24.0. No production credentials.
 | --- | --- |
 | `python3 -m pytest -q tests/test_auth_session_recovery.py tests/test_auth_bearer.py tests/test_auth_register_login.py` | 9 passed |
 | `python3 -m pytest -q` from `apps/api` | 151 passed |
+| Post-rebase `python3 -m pytest -q`, web typecheck, and `test:session` | 151 API tests passed; typecheck passed; 15 session tests passed |
 | `pnpm --filter @planner/web typecheck` | pass |
 | `pnpm --filter @planner/web lint` | pass; existing hook warnings only |
 | `pnpm --filter @planner/web test:session` | 15 passed |
