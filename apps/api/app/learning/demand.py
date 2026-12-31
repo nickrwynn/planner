@@ -6,7 +6,8 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.models.learning import LearnerState
+from app.learning.retention import retention_estimate
+from app.models.learning import KgNode, LearnerState
 from app.models.study_flow import StudyFlow, StudyFlowRun
 from app.models.task import Task
 from app.models.user import User
@@ -206,8 +207,19 @@ def learning_demand(db: Session, *, user: User, mastery_aware: bool = False) -> 
         )
     if mastery_aware:
         states = list(db.execute(select(LearnerState).where(LearnerState.user_id == user.id)).scalars())
+        nodes = {
+            node.id: node
+            for node in db.execute(select(KgNode).where(KgNode.user_id == user.id)).scalars()
+        }
         for state in states:
-            if state.retention < 0.85 or state.mastery < 0.7:
+            node = nodes.get(state.concept_id)
+            live = retention_estimate(
+                last_review_at=state.last_review_at,
+                stability_hours=state.stability_hours,
+                knowledge_kind=node.knowledge_kind if node else None,
+            )
+            retention = float(live["retention"])
+            if retention < 0.85 or state.mastery < 0.7:
                 extra = 30 if state.mastery < 0.7 else 20
                 items.append(
                     {
@@ -220,10 +232,10 @@ def learning_demand(db: Session, *, user: User, mastery_aware: bool = False) -> 
                         "stage": "retention_transfer",
                         "reason": "low mastery or retention",
                         "mastery": state.mastery,
-                        "retention": state.retention,
+                        "retention": retention,
                     }
                 )
-            elif state.mastery >= 0.9 and state.retention >= 0.9:
+            elif state.mastery >= 0.9 and retention >= 0.9:
                 items.append(
                     {
                         "kind": "release_time",

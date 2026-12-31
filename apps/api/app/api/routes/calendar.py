@@ -206,7 +206,12 @@ def calendar_from_learning_mastery(
     db: Session = Depends(get_db_from_request),
     user=Depends(get_current_user),
 ):
-    return calendar_service.alternatives_from_learning(db, user=user, req=payload, mastery_aware=True)
+    try:
+        return calendar_service.alternatives_from_learning(db, user=user, req=payload, mastery_aware=True)
+    except ValueError as exc:
+        if str(exc) == "STALE_PROPOSAL":
+            raise HTTPException(status_code=409, detail="STALE_PROPOSAL") from exc
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @router.post("/feasibility")
