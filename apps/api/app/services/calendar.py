@@ -310,6 +310,22 @@ def _task_interval_from_legacy(task: Task) -> Interval | None:
     )
 
 
+def _regen_window(req: SolveRequest) -> tuple[datetime, datetime]:
+    start = ensure_utc(req.horizon_start)
+    end = ensure_utc(req.horizon_end)
+    if req.scope == "today":
+        end = min(end, start + timedelta(days=1))
+    elif req.scope == "week":
+        end = min(end, start + timedelta(days=7))
+    elif req.scope == "local":
+        end = min(end, start + timedelta(hours=12))
+    return start, end
+
+
+def _overlaps_window(start: datetime, end: datetime, window_start: datetime, window_end: datetime) -> bool:
+    return not (ensure_utc(end) <= window_start or ensure_utc(start) >= window_end)
+
+
 def build_problem_from_db(db: Session, *, user: User, req: SolveRequest) -> SchedulingProblem:
     state = get_or_create_state(db, user=user)
     tasks = list(db.execute(select(Task).where(Task.user_id == user.id)).scalars())
@@ -352,6 +368,7 @@ def build_problem_from_db(db: Session, *, user: User, req: SolveRequest) -> Sche
                 if end <= window_start or start >= window_end:
                     preserved_sessions.append(b)
         done_minutes = 0
+        preserved_ids = {str(b.id) for b in preserved_sessions}
         for b in preserved_sessions:
             interval = Interval(
                 start=ensure_utc(b.start_at),
@@ -369,6 +386,27 @@ def build_problem_from_db(db: Session, *, user: User, req: SolveRequest) -> Sche
                 interval, ensure_utc(b.start_at), cover_end, b.recurrence_rule, tz_name=state.timezone
             ):
                 done_minutes += int((occ.end - occ.start).total_seconds() // 60)
+        if req.scope in {"today", "week", "local"}:
+            window_start, window_end = _regen_window(req)
+            for b in blocks:
+                if b.kind != "work_session" or b.task_id != task.id or str(b.id) in preserved_ids:
+                    continue
+                if b.completed or b.locked or not b.recurrence_rule:
+                    continue
+                interval = Interval(
+                    start=ensure_utc(b.start_at),
+                    end=ensure_utc(b.end_at),
+                    title=b.title,
+                    block_id=str(b.id),
+                    task_id=str(b.task_id),
+                    kind=b.kind,
+                )
+                cover_end = max(ensure_utc(req.horizon_end), ensure_utc(b.end_at))
+                for occ in expand_recurrence(
+                    interval, ensure_utc(b.start_at), cover_end, b.recurrence_rule, tz_name=state.timezone
+                ):
+                    if not _overlaps_window(occ.start, occ.end, window_start, window_end):
+                        done_minutes += int((occ.end - occ.start).total_seconds() // 60)
         remaining = max(0, remaining - done_minutes)
         if remaining <= 0:
             covered_task_ids.append(str(task.id))
@@ -412,7 +450,26 @@ def build_problem_from_db(db: Session, *, user: User, req: SolveRequest) -> Sche
         if block.kind == "availability":
             availability.extend(targets)
         elif block.kind == "work_session":
-            existing_sessions.extend(targets)
+            sessions_for_block = targets
+            if (
+                block.recurrence_rule
+                and not block.locked
+                and not block.completed
+                and req.scope in {"today", "week", "local"}
+            ):
+                window_start, window_end = _regen_window(req)
+                if any(
+                    _overlaps_window(item.start, item.end, window_start, window_end) for item in sessions_for_block
+                ):
+                    # Approval keeps a row when any occurrence still carries its id.
+                    # Drop the id on frozen occurrences so the series is replaced, not duplicated.
+                    sessions_for_block = [
+                        item
+                        if _overlaps_window(item.start, item.end, window_start, window_end)
+                        else replace(item, block_id=None)
+                        for item in sessions_for_block
+                    ]
+            existing_sessions.extend(sessions_for_block)
         elif block.kind in {"event", "fixed_commitment", "sleep", "travel", "recovery", "flexible_commitment"} or block.locked:
             # Flexible commitments occupy time unless a later package makes them movable.
             fixed.extend(targets)
@@ -903,6 +960,7 @@ def _preserved_minutes_for_task(
             if end <= window_start or start >= window_end:
                 preserved_sessions.append(block)
     done_minutes = 0
+    preserved_ids = {str(block.id) for block in preserved_sessions}
     for block in preserved_sessions:
         interval = Interval(
             start=ensure_utc(block.start_at),
@@ -919,6 +977,27 @@ def _preserved_minutes_for_task(
             interval, ensure_utc(block.start_at), cover_end, block.recurrence_rule, tz_name=timezone_name
         ):
             done_minutes += int((occ.end - occ.start).total_seconds() // 60)
+    if req.scope in {"today", "week", "local"}:
+        window_start, window_end = _regen_window(req)
+        for block in blocks:
+            if block.kind != "work_session" or block.task_id != task.id or str(block.id) in preserved_ids:
+                continue
+            if block.completed or block.locked or not block.recurrence_rule:
+                continue
+            interval = Interval(
+                start=ensure_utc(block.start_at),
+                end=ensure_utc(block.end_at),
+                title=block.title,
+                block_id=str(block.id),
+                task_id=str(block.task_id),
+                kind=block.kind,
+            )
+            cover_end = max(ensure_utc(req.horizon_end), ensure_utc(block.end_at))
+            for occ in expand_recurrence(
+                interval, ensure_utc(block.start_at), cover_end, block.recurrence_rule, tz_name=timezone_name
+            ):
+                if not _overlaps_window(occ.start, occ.end, window_start, window_end):
+                    done_minutes += int((occ.end - occ.start).total_seconds() // 60)
     return done_minutes
 
 

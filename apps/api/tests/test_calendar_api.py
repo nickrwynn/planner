@@ -383,6 +383,44 @@ def test_overlapping_unlocked_session_keeps_scheduled_minutes(client):
     assert kept == 60
 
 
+def test_recurring_overlap_does_not_duplicate_sessions(client):
+    task = client.post("/tasks", json={"title": "Lab", "estimated_minutes": 60}).json()
+    created = client.post(
+        "/calendar/blocks",
+        json={
+            "task_id": task["id"],
+            "kind": "work_session",
+            "title": "Lab",
+            "start_at": "2026-04-06T11:30:00+00:00",
+            "end_at": "2026-04-06T12:30:00+00:00",
+            "recurrence_rule": "FREQ=WEEKLY;COUNT=2",
+        },
+    )
+    assert created.status_code == 200
+    recurring_id = created.json()["id"]
+    state = client.get("/calendar/state").json()
+    solved = client.post(
+        "/calendar/solve",
+        json={
+            "horizon_start": "2026-04-06T12:00:00+00:00",
+            "horizon_end": "2026-04-20T12:00:00+00:00",
+            "scope": "today",
+            "expected_version": state["calendar_version"],
+        },
+    )
+    assert solved.status_code == 200
+    approved = client.post(f"/calendar/proposals/{solved.json()['id']}/approve", json={})
+    assert approved.status_code == 200
+    blocks = [
+        block
+        for block in client.get("/calendar/blocks").json()
+        if block.get("task_id") == task["id"] and block.get("kind") == "work_session"
+    ]
+    kept_recurring = [block for block in blocks if block["id"] == recurring_id]
+    extras = [block for block in blocks if block["id"] != recurring_id]
+    assert not (kept_recurring and extras)
+
+
 def test_short_today_horizon_does_not_duplicate_later_session(client):
     task = client.post("/tasks", json={"title": "Lab", "estimated_minutes": 60}).json()
     client.post(
