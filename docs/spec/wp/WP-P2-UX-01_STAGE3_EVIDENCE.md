@@ -29,8 +29,8 @@ New e2e spec `apps/web/e2e/ux-nav.spec.ts` was added. Existing Dashboard heading
 
 ## Not executed here
 
-- GitHub Actions on the candidate SHA
-- Full Playwright CI suite (blocked on the known `main` CI baseline until WP-P0-CI-01 lands)
+- GitHub Actions on the candidate SHA after the rebase onto `main` (`a4c17f4`)
+- Full Playwright CI suite
 - iPad device / VoiceOver pass
 
 Do not mark unexecuted checks passed.

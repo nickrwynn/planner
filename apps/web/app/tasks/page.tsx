@@ -5,27 +5,36 @@ import { ContentState, EmptyState, ErrorState, LoadingState } from "../../compon
 import { apiDelete, apiGet, apiPatch, apiPost, toErrorMessage } from "../../lib/api";
 import type { Course, Task } from "../../lib/types";
 
+const ALL_TASKS = "__all__";
+const PERSONAL_TASKS = "__personal__";
+
+function initialScope(): string {
+  if (typeof window === "undefined") return ALL_TASKS;
+  return new URLSearchParams(window.location.search).get("scope") === "personal" ? PERSONAL_TASKS : ALL_TASKS;
+}
+
 export default function TasksPage() {
   const [courses, setCourses] = useState<Course[]>([]);
   const [tasks, setTasks] = useState<Task[]>([]);
-  const [courseId, setCourseId] = useState<string>("");
+  const [courseId, setCourseId] = useState<string>(ALL_TASKS);
   const [title, setTitle] = useState("");
   const [taskType, setTaskType] = useState("assignment");
   const [error, setError] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(true);
 
-  async function refresh() {
+  async function refresh(selected = courseId) {
     setError(null);
     setIsLoading(true);
     try {
       const cs = await apiGet<Course[]>("/courses");
       setCourses(cs);
-      const selected = courseId || cs[0]?.id || "";
-      setCourseId(selected);
-      if (selected) {
-        setTasks(await apiGet<Task[]>(`/courses/${selected}/tasks`));
+      const rows = await apiGet<Task[]>("/tasks?limit=200&offset=0");
+      if (selected === PERSONAL_TASKS) {
+        setTasks(rows.filter((task) => !task.course_id));
+      } else if (selected && selected !== ALL_TASKS) {
+        setTasks(rows.filter((task) => task.course_id === selected));
       } else {
-        setTasks([]);
+        setTasks(rows);
       }
     } catch (e) {
       setError(toErrorMessage(e));
@@ -35,13 +44,15 @@ export default function TasksPage() {
   }
 
   useEffect(() => {
-    refresh();
+    const selected = initialScope();
+    setCourseId(selected);
+    void refresh(selected);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   async function onCreate(e: React.FormEvent) {
     e.preventDefault();
-    if (!courseId) return;
+    if (!courseId || courseId === ALL_TASKS || courseId === PERSONAL_TASKS) return;
     setError(null);
     try {
       await apiPost<Task>("/tasks", { course_id: courseId, title, task_type: taskType });
@@ -92,14 +103,24 @@ export default function TasksPage() {
       <div className="card">
         <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
           <div style={{ fontWeight: 600 }}>Course</div>
-          <select value={courseId} onChange={(e) => setCourseId(e.target.value)} style={{ padding: 8 }}>
+          <select
+            value={courseId}
+            onChange={(e) => {
+              const next = e.target.value;
+              setCourseId(next);
+              void refresh(next);
+            }}
+            style={{ padding: 8 }}
+          >
+            <option value={ALL_TASKS}>All tasks</option>
+            <option value={PERSONAL_TASKS}>Personal tasks</option>
             {courses.map((c) => (
               <option key={c.id} value={c.id}>
                 {c.code ? `${c.code} — ` : ""}{c.name}
               </option>
             ))}
           </select>
-          <button type="button" onClick={refresh} style={{ padding: "8px 12px" }}>
+          <button type="button" onClick={() => void refresh()} style={{ padding: "8px 12px" }}>
             Refresh
           </button>
         </div>
@@ -121,7 +142,11 @@ export default function TasksPage() {
             <option value="project">Project</option>
             <option value="other">Other</option>
           </select>
-          <button type="submit" style={{ padding: "8px 12px" }} disabled={!courseId || !title}>
+          <button
+            type="submit"
+            style={{ padding: "8px 12px" }}
+            disabled={!title || !courseId || courseId === ALL_TASKS || courseId === PERSONAL_TASKS}
+          >
             Create
           </button>
         </form>
@@ -160,7 +185,17 @@ export default function TasksPage() {
               ))}
             </ContentState>
           ) : null}
-          {!isLoading && !error && tasks.length === 0 ? <EmptyState message="No tasks for this course yet." /> : null}
+          {!isLoading && !error && tasks.length === 0 ? (
+            <EmptyState
+              message={
+                courseId === PERSONAL_TASKS
+                  ? "No personal tasks yet."
+                  : courseId === ALL_TASKS
+                    ? "No tasks yet."
+                    : "No tasks for this course yet."
+              }
+            />
+          ) : null}
         </div>
       </div>
     </div>

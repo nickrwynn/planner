@@ -36,7 +36,7 @@ function flowHref(item: InProgressFlow): string {
 }
 
 function taskHref(task: Task): string {
-  return task.course_id ? `/courses/${task.course_id}/tasks` : "/tasks";
+  return task.course_id ? `/courses/${task.course_id}/tasks` : "/tasks?scope=personal";
 }
 
 export default function Home() {

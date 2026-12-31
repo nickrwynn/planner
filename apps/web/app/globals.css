@@ -1190,18 +1190,11 @@ html.agentCollapsed .appShell {
 }
 
 html[data-font-scale="large"] {
-  font-size: 18px;
   zoom: 1.15;
 }
 
 html[data-font-scale="xlarge"] {
-  font-size: 20px;
   zoom: 1.3;
-}
-
-html[data-font-scale="large"] body,
-html[data-font-scale="xlarge"] body {
-  font-size: 1rem;
 }
 
 html[data-reduced-motion="1"] *,
