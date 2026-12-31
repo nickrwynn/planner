@@ -220,6 +220,16 @@ def test_padded_copy_still_gets_verbatim_penalty(client):
     assert stuffed["verbatim_penalty"] > 0
     assert stuffed["score"] <= 0.45
     assert "own words" in stuffed["feedback"].lower()
+    repeated = "Cells cells cells divide divide divide after after after growth growth growth."
+    repeated_pad = client.post(
+        "/study-flows/score",
+        json={
+            "source_text": repeated,
+            "student_text": repeated + " " + " ".join(f"paddingtoken{i}" for i in range(20)),
+        },
+    ).json()
+    assert repeated_pad["verbatim_penalty"] > 0
+    assert repeated_pad["score"] <= 0.45
 
 
 def test_no_fixed_learning_styles(client):
