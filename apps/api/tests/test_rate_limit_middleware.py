@@ -84,6 +84,39 @@ def test_rate_limit_fails_closed_for_auth_when_redis_errors():
     assert client.get("/ping").status_code == 200
 
 
+def test_auth_limit_uses_forwarded_client_ip_behind_proxy():
+    shared_redis = fakeredis.FakeStrictRedis(decode_responses=False)
+    app = FastAPI()
+    limiter = RedisRateLimiter(redis=shared_redis, window_seconds=60, max_requests=10, auth_max_requests=2)
+    app.middleware("http")(make_rate_limit_middleware(limiter))
+
+    @app.post("/auth/login")
+    def login():
+        return {"ok": True}
+
+    client = TestClient(app)
+    assert client.post("/auth/login", headers={"X-Forwarded-For": "203.0.113.10"}).status_code == 200
+    assert client.post("/auth/login", headers={"X-Forwarded-For": "203.0.113.10"}).status_code == 200
+    assert client.post("/auth/login", headers={"X-Forwarded-For": "203.0.113.10"}).status_code == 429
+    assert client.post("/auth/login", headers={"X-Forwarded-For": "203.0.113.11"}).status_code == 200
+
+
+def test_auth_limit_ignores_rotating_unvalidated_bearer_tokens():
+    shared_redis = fakeredis.FakeStrictRedis(decode_responses=False)
+    app = FastAPI()
+    limiter = RedisRateLimiter(redis=shared_redis, window_seconds=60, max_requests=10, auth_max_requests=2)
+    app.middleware("http")(make_rate_limit_middleware(limiter))
+
+    @app.post("/auth/login")
+    def login():
+        return {"ok": True}
+
+    client = TestClient(app)
+    assert client.post("/auth/login", headers={"Authorization": "Bearer one"}).status_code == 200
+    assert client.post("/auth/login", headers={"Authorization": "Bearer two"}).status_code == 200
+    assert client.post("/auth/login", headers={"Authorization": "Bearer three"}).status_code == 429
+
+
 def test_rate_limit_skips_health_checks():
     shared_redis = fakeredis.FakeStrictRedis(decode_responses=False)
     app = _build_test_app(shared_redis, max_requests=1)

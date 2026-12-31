@@ -1,11 +1,14 @@
 from __future__ import annotations
 
-import hashlib
+import ipaddress
 import time
 
+import jwt
 from fastapi import Request
 from redis import Redis
 from starlette.responses import JSONResponse
+
+from app.core.config import get_settings
 
 
 _AUTH_PREFIXES = ("/auth/login", "/auth/register")
@@ -31,15 +34,55 @@ class RedisRateLimiter:
         self.ai_max_requests = max(1, int(ai_max_requests or max(10, self.max_requests // 4)))
         self._namespace = "rate-limit:v2"
 
-    def _identity(self, request: Request) -> str:
-        # Do not trust unauthenticated X-User-Id. Prefer a presented bearer token
-        # hash, otherwise the direct client IP.
+    def _is_trusted_proxy(self, host: str) -> bool:
+        try:
+            addr = ipaddress.ip_address(host)
+        except ValueError:
+            return host in {"testclient", "localhost"}
+        return bool(addr.is_private or addr.is_loopback)
+
+    def _client_ip(self, request: Request) -> str:
+        peer = request.client.host if request.client else "unknown"
+        if self._is_trusted_proxy(peer):
+            forwarded = (request.headers.get("x-forwarded-for") or "").split(",")[0].strip()
+            if forwarded:
+                return forwarded
+            real_ip = (request.headers.get("x-real-ip") or "").strip()
+            if real_ip:
+                return real_ip
+        return peer
+
+    def _validated_user_id(self, request: Request) -> str | None:
         token = request.headers.get("Authorization", "").strip()
-        if token.lower().startswith("bearer ") and len(token) > 7:
-            token_hash = hashlib.sha256(token.encode("utf-8")).hexdigest()[:16]
-            return f"token:{token_hash}"
-        host = request.client.host if request.client else "unknown"
-        return f"ip:{host}"
+        if not token.lower().startswith("bearer ") or len(token) <= 7:
+            return None
+        raw = token.split(" ", 1)[1].strip()
+        settings = get_settings()
+        secret = str(settings.auth_jwt_secret or "").strip()
+        if not secret:
+            return None
+        try:
+            claims = jwt.decode(
+                raw,
+                secret,
+                algorithms=[settings.auth_jwt_algorithm],
+                options={"require": ["sub", "exp", "iat"]},
+                leeway=max(0, int(settings.auth_jwt_leeway_seconds)),
+            )
+        except Exception:
+            return None
+        sub = str(claims.get("sub") or "").strip()
+        return sub or None
+
+    def _identity(self, request: Request) -> str:
+        # Auth endpoints ignore bearer headers so callers cannot mint buckets.
+        # Other routes use a validated user id, otherwise the real client IP.
+        if request.url.path.startswith(_AUTH_PREFIXES):
+            return f"ip:{self._client_ip(request)}"
+        user_id = self._validated_user_id(request)
+        if user_id:
+            return f"user:{user_id}"
+        return f"ip:{self._client_ip(request)}"
 
     def _limit_for(self, path: str) -> int:
         if path.startswith(_AUTH_PREFIXES):
