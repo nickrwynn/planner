@@ -61,6 +61,8 @@ def update_notebook(db: Session, *, notebook: Notebook, data: NotebookUpdate) ->
     for k, v in patch.items():
         setattr(notebook, k, v)
     db.add(notebook)
+    if "course_id" in patch:
+        attach_course_child(db, user_id=notebook.user_id, course_id=notebook.course_id, child=notebook)
     db.commit()
     db.refresh(notebook)
     return notebook

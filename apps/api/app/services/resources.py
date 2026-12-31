@@ -62,6 +62,8 @@ def update_resource(db: Session, *, resource: Resource, data: ResourceUpdate) ->
     for k, v in patch.items():
         setattr(resource, k, v)
     db.add(resource)
+    if "course_id" in patch:
+        attach_course_child(db, user_id=resource.user_id, course_id=resource.course_id, child=resource)
     db.commit()
     db.refresh(resource)
     return resource

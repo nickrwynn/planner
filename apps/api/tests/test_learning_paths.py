@@ -177,6 +177,30 @@ def test_canvas_institution_uses_credential_base_url(db_session):
     assert path.source_institution == "https://canvas.example.edu"
 
 
+def test_null_required_path_fields_are_rejected(client):
+    created = client.post("/learning-paths", json={"title": "Keep title"}).json()
+    res = client.patch(f"/learning-paths/{created['id']}", json={"title": None})
+    assert res.status_code == 422
+    kept = client.get(f"/learning-paths/{created['id']}").json()
+    assert kept["title"] == "Keep title"
+
+
+def test_moving_resource_updates_learning_path(client, db_session):
+    first = client.post("/courses", json={"name": "First course"}).json()
+    second = client.post("/courses", json={"name": "Second course"}).json()
+    resource = client.post(
+        "/resources",
+        json={"title": "Movable", "course_id": first["id"], "resource_type": "note"},
+    ).json()
+    moved = client.patch(f"/resources/{resource['id']}", json={"course_id": second["id"]})
+    assert moved.status_code == 200
+    paths = client.get("/learning-paths").json()
+    second_path = [p for p in paths if p["legacy_course_id"] == second["id"]][0]
+    row = db_session.get(Resource, UUID(resource["id"]))
+    assert row is not None
+    assert str(row.learning_path_id) == second_path["id"]
+
+
 def test_new_course_resource_gets_learning_path(client, db_session):
     course = client.post("/courses", json={"name": "Assoc Course"}).json()
     created = client.post(

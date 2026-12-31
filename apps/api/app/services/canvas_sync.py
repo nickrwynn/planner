@@ -21,7 +21,7 @@ from app.schemas.canvas import CanvasConnectRequest, CanvasStatusRead, CanvasSyn
 from app.services.canvas_client import CanvasAPIError, CanvasClient, normalize_canvas_base_url
 from app.services import canvas_oauth
 from app.services import jobs as job_service
-from app.services.learning_paths import ensure_path_for_course
+from app.services.learning_paths import archive_path_for_deleted_course, ensure_path_for_course
 from app.services.resource_lifecycle import record_resource_event, transition_resource_lifecycle
 from app.services.secret_crypto import decrypt_secret, encrypt_secret
 from app.services.section_notebooks import ensure_section_notebook
@@ -426,8 +426,11 @@ def _collapse_duplicate_canvas_courses(db: Session, *, user: User) -> int:
                 for kid in kids:
                     kid.course_id = keep.id
                     db.add(kid)
+            archive_path_for_deleted_course(db, course=dup)
             db.delete(dup)
             removed += 1
+        if len(group) >= 2:
+            ensure_path_for_course(db, course=keep)
     if removed:
         db.flush()
     return removed

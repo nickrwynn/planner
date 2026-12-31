@@ -126,6 +126,8 @@ def ensure_path_for_course(db: Session, *, course: Course) -> LearningPath:
 
 def attach_course_child(db: Session, *, user_id: UUID, course_id: UUID | None, child) -> None:
     if course_id is None:
+        child.learning_path_id = None
+        db.add(child)
         return
     course = db.get(Course, course_id)
     if course is None or course.user_id != user_id:
@@ -202,6 +204,9 @@ def create_path(db: Session, *, user: User, data: LearningPathCreate) -> Learnin
 
 def update_path(db: Session, *, path: LearningPath, data: LearningPathUpdate) -> LearningPath:
     patch = data.model_dump(exclude_unset=True)
+    for required in ("title", "kind", "status"):
+        if required in patch and (patch[required] is None or str(patch[required]).strip() == ""):
+            raise ValueError(f"{required} cannot be empty")
     if path.legacy_course_id and "kind" in patch and patch["kind"] != "academic_course":
         raise ValueError("Course-backed learning paths must keep kind academic_course")
     mapping = {

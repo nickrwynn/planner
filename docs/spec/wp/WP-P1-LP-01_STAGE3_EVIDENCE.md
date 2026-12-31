@@ -7,7 +7,7 @@
 
 | Command | Result |
 | --- | --- |
-| `python3 -m pytest -q` from `apps/api` | **166 passed** |
+| `python3 -m pytest -q` from `apps/api` | **170 passed** |
 | `pnpm lint` | success (existing hook warnings only) |
 | `pnpm --filter @planner/web typecheck` | success |
 
@@ -28,4 +28,5 @@ Unexecuted: GitHub Actions on this SHA; production migration. Do not treat those
 | Archive stability | `test_archived_academic_path_stays_archived` |
 | Facade kind | `test_course_backed_kind_cannot_change` |
 | Canvas institution | `test_canvas_institution_uses_credential_base_url` |
-| Child association | `test_new_course_resource_gets_learning_path` |
+| Child association | `test_new_course_resource_gets_learning_path`, `test_moving_resource_updates_learning_path` |
+| Null updates | `test_null_required_path_fields_are_rejected` |
