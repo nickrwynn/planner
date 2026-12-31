@@ -3,12 +3,19 @@ from __future__ import annotations
 from pathlib import Path
 
 
+def _is_compose_contract(path: Path) -> bool:
+    if not path.is_file() or path.stat().st_size == 0:
+        return False
+    text = path.read_text(encoding="utf-8")
+    return "services:" in text and "POSTGRES_PORT" in text
+
+
 def _compose_path() -> Path:
     here = Path(__file__).resolve()
-    candidates = [Path("/app/docker-compose.yml"), Path("/docker-compose.yml")]
+    candidates = [Path("/docker-compose.yml")]
     candidates.extend(parent / "docker-compose.yml" for parent in here.parents)
     for candidate in candidates:
-        if candidate.is_file():
+        if _is_compose_contract(candidate):
             return candidate
     raise FileNotFoundError(
         "docker-compose.yml not found for Compose contract tests; "

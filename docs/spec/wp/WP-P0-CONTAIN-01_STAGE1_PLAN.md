@@ -40,7 +40,7 @@ Stage 2 may change only:
 - `docs/spec/wp/WP-P0-CONTAIN-01_STAGE1_PLAN.md` (this plan)
 - `docs/spec/wp/WP-P0-CONTAIN-01_STAGE3_EVIDENCE.md` (Stage 3)
 - `docs/spec/wp/WP-P0-CONTAIN-01_OWNER_RUNBOOK.md` (owner-only production steps)
-- `docker-compose.yml` — loopback bind for Postgres/Redis published ports; pass `AUTH_JWT_TTL_HOURS` to the API; mount `docker-compose.yml` read-only into the API container so `make test-api` can read the Compose contract
+- `docker-compose.yml` — loopback bind for Postgres/Redis published ports; pass `AUTH_JWT_TTL_HOURS` to the API; mount `docker-compose.yml` read-only at `/docker-compose.yml` so `make test-api` can read the Compose contract without creating a host mountpoint under `apps/api`
 - `env.example` — document loopback publish, TTL pass-through, and that S3 stays disabled (`.env.example` is a symlink)
 - `apps/api/app/main.py` — production profile rejects `STORAGE_BACKEND=s3`
 - `apps/api/app/services/storage/__init__.py` — production profile refuses the S3 backend at storage construction
