@@ -8,7 +8,7 @@
 
 | Command | Result |
 | --- | --- |
-| `python3 -m pytest -q` from `apps/api` | **179 passed** |
+| `python3 -m pytest -q` from `apps/api` | **185 passed** |
 | `python3 -m pytest -q tests/test_calendar_intent.py tests/test_calendar_alternatives.py` | **11 passed** |
 | `pnpm --filter @planner/web typecheck` | pass |
 | `pnpm --filter @planner/web lint` | pass (pre-existing hook warnings only) |
