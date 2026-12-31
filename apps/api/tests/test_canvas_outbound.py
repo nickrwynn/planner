@@ -67,6 +67,14 @@ def test_assert_allows_tamu_https():
     assert assert_canvas_url_allowed("https://canvas.tamu.edu/api/v1/users/self")
 
 
+def test_origin_check_ignores_default_https_port_and_trailing_dot():
+    assert normalize_canvas_base_url("https://canvas.tamu.edu.:443") == "https://canvas.tamu.edu"
+    assert assert_canvas_url_allowed(
+        "https://canvas.tamu.edu/api/v1/courses?page=2",
+        base_url="https://canvas.tamu.edu",
+    )
+
+
 def _patch_httpx(monkeypatch, handler):
     transport = httpx.MockTransport(handler)
 

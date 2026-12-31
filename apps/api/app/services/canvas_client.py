@@ -20,6 +20,25 @@ def _allowed_canvas_hosts() -> list[str]:
     return [part.strip().lower() for part in raw.split(",") if part.strip()]
 
 
+def _canonical_origin(url: str) -> tuple[str, str, int]:
+    parsed = urlparse(url)
+    scheme = (parsed.scheme or "").lower()
+    host = (parsed.hostname or "").strip().lower().rstrip(".")
+    if parsed.port is not None:
+        port = parsed.port
+    elif scheme == "https":
+        port = 443
+    elif scheme == "http":
+        port = 80
+    else:
+        port = 0
+    return scheme, host, port
+
+
+def _same_origin(left: str, right: str) -> bool:
+    return _canonical_origin(left) == _canonical_origin(right)
+
+
 def canvas_host_allowed(host: str) -> bool:
     hostname = (host or "").split(":")[0].strip().lower().rstrip(".")
     if not hostname:
@@ -63,8 +82,7 @@ def assert_canvas_url_allowed(url: str, *, base_url: str | None = None) -> str:
     if not canvas_host_allowed(parsed.hostname or ""):
         raise CanvasAPIError("Canvas host is not on the allowlist")
     if base_url:
-        base = urlparse(base_url)
-        if parsed.scheme != base.scheme or parsed.netloc.lower() != base.netloc.lower():
+        if not _same_origin(url, base_url):
             raise CanvasAPIError("Canvas URL must stay on the connected Canvas origin")
     return url
 
@@ -93,7 +111,11 @@ def normalize_canvas_base_url(base_url: str) -> str:
     parsed = urlparse(raw)
     if parsed.scheme not in {"http", "https"} or not parsed.netloc:
         raise CanvasAPIError("Canvas base URL must be a valid http(s) URL")
-    normalized = f"{parsed.scheme}://{parsed.netloc}"
+    scheme, host, port = _canonical_origin(raw)
+    if (scheme == "https" and port == 443) or (scheme == "http" and port == 80):
+        normalized = f"{scheme}://{host}"
+    else:
+        normalized = f"{scheme}://{host}:{port}"
     assert_canvas_url_allowed(normalized)
     return normalized
 
@@ -146,7 +168,7 @@ class CanvasClient:
 
     def _headers_for_url(self, url: str) -> dict[str, str]:
         headers = self._headers()
-        if urlparse(url).netloc.lower() != urlparse(self.base_url).netloc.lower():
+        if not _same_origin(url, self.base_url):
             return {k: v for k, v in headers.items() if k.lower() not in {"authorization", "cookie"}}
         return headers
 
@@ -166,9 +188,7 @@ class CanvasClient:
                 return res
             nxt = urljoin(current, location)
             assert_canvas_url_allowed(nxt)
-            next_parsed = urlparse(nxt)
-            base_parsed = urlparse(self.base_url)
-            if next_parsed.netloc.lower() != base_parsed.netloc.lower():
+            if not _same_origin(nxt, self.base_url):
                 headers = {k: v for k, v in headers.items() if k.lower() not in {"authorization", "cookie"}}
             current = nxt
             method = "GET"
