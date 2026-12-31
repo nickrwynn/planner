@@ -4,6 +4,7 @@ import hashlib
 import mimetypes
 import shutil
 from pathlib import Path
+from urllib.parse import quote
 from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
@@ -520,10 +521,12 @@ def get_resource_content(
             data = read_storage_bytes(get_settings(), resource.storage_path)
         except Exception as exc:  # noqa: BLE001
             raise HTTPException(status_code=404, detail="Stored file missing") from exc
+        ascii_name = filename.encode("ascii", "replace").decode("ascii").replace('"', "")
+        disposition = f"attachment; filename=\"{ascii_name}\"; filename*=UTF-8''{quote(filename)}"
         return Response(
             content=data,
             media_type=media,
-            headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+            headers={"Content-Disposition": disposition},
         )
     path = Path(resource.storage_path)
     if not path.is_file():

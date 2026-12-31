@@ -23,6 +23,8 @@ def test_local_file_backup_restore_drill(tmp_path):
     backup_dir = tmp_path / "backup"
     env = os.environ.copy()
     env["STORAGE_ROOT_HOST"] = str(uploads)
+    env["BACKUP_FILES_ONLY"] = "1"
+    env.pop("DATABASE_URL", None)
 
     backup = subprocess.run(
         ["bash", str(root / "scripts" / "backup-local.sh"), str(backup_dir)],

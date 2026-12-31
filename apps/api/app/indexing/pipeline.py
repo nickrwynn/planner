@@ -115,9 +115,11 @@ def index_resource(
     resource.parse_pipeline_version = "v1"
     resource.chunking_version = "char-v1"
     source_path = resource.storage_path
+    materialized_tmp = None
     if resource.storage_path and str(resource.storage_path).startswith("s3://"):
         try:
             source_path = materialize_storage_path(get_settings(), resource.storage_path)
+            materialized_tmp = source_path
         except Exception:
             source_path = resource.storage_path
     if source_path and Path(source_path).exists():
@@ -475,4 +477,10 @@ def index_resource(
         resource.indexed_at = None
         db.add(resource)
         db.commit()
+    finally:
+        if materialized_tmp:
+            try:
+                Path(materialized_tmp).unlink(missing_ok=True)
+            except Exception:
+                pass
 

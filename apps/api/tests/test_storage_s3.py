@@ -57,7 +57,7 @@ def test_s3_content_route_returns_object_bytes(client, db_session, monkeypatch):
         title="S3 file",
         resource_type="file",
         mime_type="text/plain",
-        original_filename="s3.txt",
+        original_filename="café.txt",
         storage_path="s3://studyflows/user/s3.txt",
     )
     db_session.add(resource)
@@ -71,3 +71,13 @@ def test_s3_content_route_returns_object_bytes(client, db_session, monkeypatch):
     res = client.get(f"/resources/{resource.id}/content")
     assert res.status_code == 200
     assert res.content == b"from-s3"
+    assert "filename*=UTF-8''" in res.headers.get("content-disposition", "")
+
+
+def test_client_cannot_set_storage_path(client):
+    created = client.post("/resources", json={"title": "Path injection", "storage_path": "s3://studyflows/other/secret.txt"})
+    assert created.status_code == 200
+    assert created.json()["storage_path"] in (None, "")
+    patched = client.patch(f"/resources/{created.json()['id']}", json={"storage_path": "s3://studyflows/other/secret.txt"})
+    assert patched.status_code == 200
+    assert patched.json()["storage_path"] in (None, "")
