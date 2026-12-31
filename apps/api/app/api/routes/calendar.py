@@ -206,14 +206,7 @@ def calendar_from_learning_mastery(
     db: Session = Depends(get_db_from_request),
     user=Depends(get_current_user),
 ):
-    from app.learning.demand import learning_demand
-
-    demand = learning_demand(db, user=user, mastery_aware=True)
-    generated = calendar_service.alternatives_for_user(db, user=user, req=payload)
-    generated["demand"] = demand
-    generated["calendar_writes_mastery"] = False
-    generated["user_must_approve_calendar_changes"] = True
-    return generated
+    return calendar_service.alternatives_from_learning(db, user=user, req=payload, mastery_aware=True)
 
 
 @router.post("/feasibility")
