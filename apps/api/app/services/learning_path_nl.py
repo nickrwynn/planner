@@ -9,7 +9,7 @@ from app.ai.untrusted import UNTRUSTED_SYSTEM_RULE, wrap_untrusted_source
 
 
 _LEARN_RE = re.compile(
-    r"(?:i want to |i'd like to |help me )?(?:learn|study|prepare for)\s+(.+?)(?:\.|$)",
+    r"(?:i want to |i'd like to |help me )?(?:learn|study|prepare for)\s+(.+?)(?:\.(?=(?-i:\s+[A-Z])|\s*$)|$)",
     re.IGNORECASE,
 )
 _HOURS_RE = re.compile(
@@ -58,6 +58,10 @@ class PathDraft:
     provider: str = "deterministic"
 
 
+def _has_any_word(text: str, words: tuple[str, ...]) -> bool:
+    return any(re.search(rf"\b{re.escape(word)}\b", text) for word in words)
+
+
 def parse_path_request(message: str) -> PathDraft:
     text = (message or "").strip()
     title = "New learning path"
@@ -88,13 +92,13 @@ def parse_path_request(message: str) -> PathDraft:
         prerequisites.append(limited.group(1).strip())
     kind = "general"
     lowered = title.lower()
-    if any(word in lowered for word in ("spanish", "french", "language")):
+    if _has_any_word(lowered, ("spanish", "french", "language")):
         kind = "language"
-    elif any(word in lowered for word in ("piano", "photo", "guitar", "creative")):
+    elif _has_any_word(lowered, ("piano", "photo", "guitar", "creative")):
         kind = "creative"
-    elif any(word in lowered for word in ("ski", "fitness", "physical")):
+    elif _has_any_word(lowered, ("ski", "skiing", "fitness", "physical")):
         kind = "physical"
-    elif any(word in lowered for word in ("certification", "exam")):
+    elif _has_any_word(lowered, ("certification", "exam")):
         kind = "certification"
     curriculum = [
         f"Orient to {title}",
@@ -138,35 +142,42 @@ def maybe_enrich_draft(draft: PathDraft, message: str) -> PathDraft:
     try:
         result = chat_completion(system=system, user=user, grounding="general")
         obj = parse_llm_json_object(result.content)
+        if not isinstance(obj, dict):
+            raise ValueError("Model enrichment was not a JSON object")
+        title = str(obj.get("title") or draft.title).strip() or draft.title
+        draft.title = title[:200]
+        if obj.get("description"):
+            draft.description = str(obj["description"])
+        if obj.get("kind"):
+            draft.kind = str(obj["kind"])[:40]
+        if isinstance(obj.get("objectives"), list):
+            draft.objectives = [str(x) for x in obj["objectives"] if str(x).strip()]
+        if obj.get("prior_knowledge"):
+            draft.prior_knowledge = str(obj["prior_knowledge"])
+        if isinstance(obj.get("prerequisites"), list):
+            draft.prerequisites = [str(x) for x in obj["prerequisites"] if str(x).strip()]
+        if isinstance(obj.get("curriculum"), list):
+            draft.curriculum = [str(x) for x in obj["curriculum"] if str(x).strip()]
+        if obj.get("weekly_minutes_budget") is not None:
+            try:
+                draft.weekly_minutes_budget = int(obj["weekly_minutes_budget"])
+            except (TypeError, ValueError):
+                pass
+        if obj.get("estimated_effort_hours") is not None:
+            try:
+                draft.estimated_effort_hours = float(obj["estimated_effort_hours"])
+            except (TypeError, ValueError):
+                pass
+        if isinstance(obj.get("assumptions"), list):
+            draft.assumptions = [str(x) for x in obj["assumptions"] if str(x).strip()]
+            draft.assumptions.append("StudyFlows will not enroll you in or purchase an external course.")
+        if isinstance(obj.get("recommended_templates"), list):
+            draft.recommended_templates = [str(x) for x in obj["recommended_templates"] if str(x).strip()]
+        draft.provider = result.provider
+        return draft
     except Exception:
         draft.assumptions.append("Model enrichment failed; deterministic draft shown.")
         return draft
-    title = str(obj.get("title") or draft.title).strip() or draft.title
-    draft.title = title[:200]
-    if obj.get("description"):
-        draft.description = str(obj["description"])
-    if obj.get("kind"):
-        draft.kind = str(obj["kind"])[:40]
-    if isinstance(obj.get("objectives"), list):
-        draft.objectives = [str(x) for x in obj["objectives"] if str(x).strip()]
-    if obj.get("prior_knowledge"):
-        draft.prior_knowledge = str(obj["prior_knowledge"])
-    if isinstance(obj.get("prerequisites"), list):
-        draft.prerequisites = [str(x) for x in obj["prerequisites"] if str(x).strip()]
-    if isinstance(obj.get("curriculum"), list):
-        draft.curriculum = [str(x) for x in obj["curriculum"] if str(x).strip()]
-    if obj.get("weekly_minutes_budget") is not None:
-        try:
-            draft.weekly_minutes_budget = int(obj["weekly_minutes_budget"])
-        except (TypeError, ValueError):
-            pass
-    if isinstance(obj.get("assumptions"), list):
-        draft.assumptions = [str(x) for x in obj["assumptions"] if str(x).strip()]
-        draft.assumptions.append("StudyFlows will not enroll you in or purchase an external course.")
-    if isinstance(obj.get("recommended_templates"), list):
-        draft.recommended_templates = [str(x) for x in obj["recommended_templates"] if str(x).strip()]
-    draft.provider = result.provider
-    return draft
 
 
 def draft_to_dict(draft: PathDraft) -> dict:

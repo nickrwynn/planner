@@ -56,3 +56,82 @@ def test_nl_parser_accepts_spec_wording_hours_phrase(client):
     body = res.json()
     assert body["saved"] is False
     assert body["weekly_minutes_budget"] == 360
+
+
+def test_nl_parser_keeps_abbreviations_and_safe_kinds(client):
+    node = client.post("/learning-paths/draft-from-nl", json={"message": "I want to learn Node.js"}).json()
+    assert node["title"] == "Node.js"
+    history = client.post("/learning-paths/draft-from-nl", json={"message": "I want to learn U.S. history"}).json()
+    assert "U.S. history" in history["title"]
+    skills = client.post("/learning-paths/draft-from-nl", json={"message": "I want to learn study skills"}).json()
+    assert skills["kind"] == "general"
+    example = client.post("/learning-paths/draft-from-nl", json={"message": "I want to learn example problems"}).json()
+    assert example["kind"] != "certification"
+    exam = client.post("/learning-paths/draft-from-nl", json={"message": "I want to prepare for the exam"}).json()
+    assert exam["kind"] == "certification"
+
+
+def test_nl_enrichment_falls_back_on_non_object_json(client, monkeypatch):
+    class _Fake:
+        content = '["not", "an", "object"]'
+        provider = "cursor"
+        model_name = "auto"
+        input_tokens = 2
+        output_tokens = 2
+        total_tokens = 4
+
+    def _complete(**kwargs):
+        from app.ai.context import get_ai_context
+
+        fake = _Fake()
+        ctx = get_ai_context()
+        if ctx is not None:
+            ctx.last_llm = fake
+        return fake
+
+    monkeypatch.setattr("app.api.routes.learning_paths.is_llm_configured", lambda: True)
+    monkeypatch.setattr("app.services.learning_path_nl.is_llm_configured", lambda: True)
+    monkeypatch.setattr("app.services.learning_path_nl.chat_completion", _complete)
+    res = client.post("/learning-paths/draft-from-nl", json={"message": FPGA_NUMERIC})
+    assert res.status_code == 200
+    body = res.json()
+    assert body["saved"] is False
+    assert body["provider"] == "deterministic"
+    assert any("enrichment failed" in a.lower() for a in body["assumptions"])
+
+
+def test_nl_enrichment_copies_effort_and_finalizes_usage(client, db_session, monkeypatch):
+    class _Fake:
+        content = (
+            '{"title":"FPGA development","kind":"general","estimated_effort_hours":42,'
+            '"weekly_minutes_budget":300,"objectives":["Build a blinky"]}'
+        )
+        provider = "cursor"
+        model_name = "auto"
+        input_tokens = 8
+        output_tokens = 6
+        total_tokens = 14
+
+    def _complete(**kwargs):
+        from app.ai.context import get_ai_context
+
+        fake = _Fake()
+        ctx = get_ai_context()
+        if ctx is not None:
+            ctx.last_llm = fake
+        return fake
+
+    monkeypatch.setattr("app.api.routes.learning_paths.is_llm_configured", lambda: True)
+    monkeypatch.setattr("app.services.learning_path_nl.is_llm_configured", lambda: True)
+    monkeypatch.setattr("app.services.learning_path_nl.chat_completion", _complete)
+    res = client.post("/learning-paths/draft-from-nl", json={"message": FPGA_NUMERIC})
+    assert res.status_code == 200
+    body = res.json()
+    assert body["estimated_effort_hours"] == 42
+    assert body["weekly_minutes_budget"] == 300
+    from app.models.ai_usage_log import AIUsageLog
+
+    rows = db_session.query(AIUsageLog).filter(AIUsageLog.endpoint == "/learning-paths/draft-from-nl").all()
+    assert rows
+    assert all(row.status != "reserved" for row in rows)
+    assert any(row.total_tokens == 14 for row in rows)

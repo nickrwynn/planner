@@ -6,12 +6,26 @@ import { EmptyState, ErrorState, LoadingState } from "../../components/async-sta
 import { apiGet, apiPost, toErrorMessage } from "../../lib/api";
 import type { LearningPath } from "../../lib/types";
 
+type PathDraft = LearningPath & { assumptions?: string[]; saved?: boolean };
+
+function splitLines(value: string): string[] {
+  return value
+    .split("\n")
+    .map((item) => item.trim())
+    .filter(Boolean);
+}
+
 export default function LearningPathsPage() {
   const [paths, setPaths] = useState<LearningPath[]>([]);
   const [title, setTitle] = useState("");
   const [kind, setKind] = useState("general");
   const [nl, setNl] = useState("");
-  const [draft, setDraft] = useState<LearningPath & { assumptions?: string[]; saved?: boolean } | null>(null);
+  const [draft, setDraft] = useState<PathDraft | null>(null);
+  const [priorKnowledge, setPriorKnowledge] = useState("");
+  const [prerequisites, setPrerequisites] = useState("");
+  const [curriculum, setCurriculum] = useState("");
+  const [weeklyMinutes, setWeeklyMinutes] = useState("");
+  const [effortHours, setEffortHours] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
 
@@ -47,13 +61,15 @@ export default function LearningPathsPage() {
     e.preventDefault();
     if (!nl.trim()) return;
     try {
-      const next = await apiPost<LearningPath & { assumptions?: string[]; saved?: boolean }>(
-        "/learning-paths/draft-from-nl",
-        { message: nl.trim() }
-      );
+      const next = await apiPost<PathDraft>("/learning-paths/draft-from-nl", { message: nl.trim() });
       setDraft(next);
       setTitle(next.title);
       setKind(next.kind || "general");
+      setPriorKnowledge(next.prior_knowledge || "");
+      setPrerequisites((next.prerequisites || []).join("\n"));
+      setCurriculum((next.curriculum || []).join("\n"));
+      setWeeklyMinutes(next.weekly_minutes_budget != null ? String(next.weekly_minutes_budget) : "");
+      setEffortHours(next.estimated_effort_hours != null ? String(next.estimated_effort_hours) : "");
     } catch (err) {
       setError(toErrorMessage(err));
     }
@@ -67,10 +83,19 @@ export default function LearningPathsPage() {
         description: draft.description,
         kind,
         objectives: draft.objectives,
-        weekly_minutes_budget: draft.weekly_minutes_budget,
+        prior_knowledge: priorKnowledge.trim() || null,
+        prerequisites: splitLines(prerequisites),
+        curriculum: splitLines(curriculum),
+        weekly_minutes_budget: weeklyMinutes.trim() ? Number(weeklyMinutes) : null,
+        estimated_effort_hours: effortHours.trim() ? Number(effortHours) : null,
       });
       setDraft(null);
       setNl("");
+      setPriorKnowledge("");
+      setPrerequisites("");
+      setCurriculum("");
+      setWeeklyMinutes("");
+      setEffortHours("");
       await refresh();
     } catch (err) {
       setError(toErrorMessage(err));
@@ -92,7 +117,7 @@ export default function LearningPathsPage() {
         <button type="submit">Propose path from description</button>
       </form>
       {draft ? (
-        <section style={{ border: "1px solid #d1d5db", padding: 12, marginBottom: 16 }}>
+        <section style={{ border: "1px solid #d1d5db", padding: 12, marginBottom: 16, display: "grid", gap: 8 }}>
           <h2>Draft path — inspect before saving</h2>
           <p>{draft.description}</p>
           <ul>
@@ -100,6 +125,81 @@ export default function LearningPathsPage() {
               <li key={item}>{item}</li>
             ))}
           </ul>
+          <label>
+            Title
+            <input
+              value={title}
+              onChange={(e) => setTitle(e.target.value)}
+              aria-label="Draft title"
+              style={{ display: "block", width: "100%" }}
+            />
+          </label>
+          <label>
+            Kind
+            <select
+              value={kind}
+              onChange={(e) => setKind(e.target.value)}
+              aria-label="Draft kind"
+              style={{ display: "block" }}
+            >
+              <option value="general">General</option>
+              <option value="academic_course">Academic course</option>
+              <option value="creative">Creative</option>
+              <option value="language">Language</option>
+              <option value="physical">Physical skill</option>
+              <option value="certification">Certification</option>
+            </select>
+          </label>
+          <label>
+            Prior knowledge
+            <textarea
+              value={priorKnowledge}
+              onChange={(e) => setPriorKnowledge(e.target.value)}
+              aria-label="Prior knowledge"
+              rows={2}
+              style={{ display: "block", width: "100%" }}
+            />
+          </label>
+          <label>
+            Prerequisites
+            <textarea
+              value={prerequisites}
+              onChange={(e) => setPrerequisites(e.target.value)}
+              aria-label="Prerequisites"
+              rows={3}
+              style={{ display: "block", width: "100%" }}
+            />
+          </label>
+          <label>
+            Curriculum
+            <textarea
+              value={curriculum}
+              onChange={(e) => setCurriculum(e.target.value)}
+              aria-label="Curriculum"
+              rows={4}
+              style={{ display: "block", width: "100%" }}
+            />
+          </label>
+          <label>
+            Weekly minutes budget
+            <input
+              value={weeklyMinutes}
+              onChange={(e) => setWeeklyMinutes(e.target.value)}
+              aria-label="Weekly minutes budget"
+              inputMode="numeric"
+              style={{ display: "block" }}
+            />
+          </label>
+          <label>
+            Estimated effort hours
+            <input
+              value={effortHours}
+              onChange={(e) => setEffortHours(e.target.value)}
+              aria-label="Estimated effort hours"
+              inputMode="decimal"
+              style={{ display: "block" }}
+            />
+          </label>
           <button type="button" onClick={() => void onSaveDraft()}>
             Save draft
           </button>
@@ -118,6 +218,7 @@ export default function LearningPathsPage() {
           <option value="creative">Creative</option>
           <option value="language">Language</option>
           <option value="physical">Physical skill</option>
+          <option value="certification">Certification</option>
         </select>
         <button type="submit">Create path</button>
       </form>

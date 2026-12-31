@@ -6,9 +6,17 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_user, get_db_from_request
-from app.ai.budgets import AIBudgetExceeded, AIBudgetUnavailable, reserve_ai_usage
+from app.ai.budgets import (
+    AIBudgetExceeded,
+    AIBudgetUnavailable,
+    enforce_completed_request_caps,
+    estimate_cost_usd,
+    finalize_ai_usage,
+    reserve_ai_usage,
+)
 from app.ai.context import ai_request_context
 from app.ai.llm import is_llm_configured
+from app.models.ai_usage_log import AIUsageLog
 from app.schemas.learning_path import (
     LearningPathCreate,
     LearningPathDraft,
@@ -41,7 +49,7 @@ def draft_learning_path_from_nl(
     draft = parse_path_request(payload.message)
     if is_llm_configured():
         try:
-            reserve_ai_usage(
+            reservation = reserve_ai_usage(
                 db,
                 user_id=user.id,
                 endpoint="/learning-paths/draft-from-nl",
@@ -52,13 +60,58 @@ def draft_learning_path_from_nl(
             raise HTTPException(status_code=429, detail=exc.detail) from exc
         except AIBudgetUnavailable as exc:
             raise HTTPException(status_code=503, detail=exc.detail) from exc
-        with ai_request_context(
-            user_id=user.id,
-            db=db,
-            endpoint="/learning-paths/draft-from-nl",
-            capability="curriculum",
-        ):
-            draft = maybe_enrich_draft(draft, payload.message)
+        last_llm = None
+        try:
+            with ai_request_context(
+                user_id=user.id,
+                db=db,
+                endpoint="/learning-paths/draft-from-nl",
+                capability="curriculum",
+            ) as ctx:
+                draft = maybe_enrich_draft(draft, payload.message)
+                last_llm = ctx.last_llm
+            total_tokens = getattr(last_llm, "total_tokens", None) if last_llm is not None else None
+            cost = estimate_cost_usd(total_tokens=total_tokens)
+            status = "ok" if draft.provider != "deterministic" else "error"
+            if status == "ok":
+                try:
+                    enforce_completed_request_caps(total_tokens=total_tokens, cost_usd=cost)
+                except AIBudgetExceeded as exc:
+                    finalize_ai_usage(
+                        db,
+                        reservation,
+                        status="error",
+                        provider=getattr(last_llm, "provider", None),
+                        model_name=getattr(last_llm, "model_name", None),
+                        input_tokens=getattr(last_llm, "input_tokens", None),
+                        output_tokens=getattr(last_llm, "output_tokens", None),
+                        total_tokens=total_tokens,
+                        cost_usd=cost,
+                        metadata_json={"cap_exceeded": True},
+                    )
+                    raise HTTPException(status_code=429, detail=exc.detail) from exc
+            finalize_ai_usage(
+                db,
+                reservation,
+                status=status,
+                provider=getattr(last_llm, "provider", None) or "cursor",
+                model_name=getattr(last_llm, "model_name", None),
+                input_tokens=getattr(last_llm, "input_tokens", None) if last_llm is not None else None,
+                output_tokens=getattr(last_llm, "output_tokens", None) if last_llm is not None else None,
+                total_tokens=total_tokens,
+                cost_usd=cost,
+            )
+        except HTTPException:
+            raise
+        except Exception:
+            try:
+                db.rollback()
+            except Exception:
+                pass
+            row = db.get(AIUsageLog, reservation.id) or reservation
+            finalize_ai_usage(db, row, status="error", provider="cursor")
+            draft = parse_path_request(payload.message)
+            draft.assumptions.append("Model enrichment failed; deterministic draft shown.")
     return LearningPathDraft.model_validate(draft_to_dict(draft))
 
 

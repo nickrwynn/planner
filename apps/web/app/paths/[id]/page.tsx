@@ -47,6 +47,19 @@ export default function LearningPathDetailPage() {
           ))}
         </ul>
       ) : null}
+      {path.prior_knowledge ? <p>Prior knowledge: {path.prior_knowledge}</p> : null}
+      {path.prerequisites && path.prerequisites.length > 0 ? (
+        <p>Prerequisites: {path.prerequisites.join(", ")}</p>
+      ) : null}
+      {path.curriculum && path.curriculum.length > 0 ? (
+        <ul>
+          {path.curriculum.map((item) => (
+            <li key={item}>{item}</li>
+          ))}
+        </ul>
+      ) : null}
+      {path.weekly_minutes_budget != null ? <p>Weekly budget: {path.weekly_minutes_budget} minutes</p> : null}
+      {path.estimated_effort_hours != null ? <p>Estimated effort: {path.estimated_effort_hours} hours</p> : null}
       {path.legacy_course_id ? (
         <p>
           Academic facade: <Link href={`/courses/${path.legacy_course_id}`}>Open course</Link>
