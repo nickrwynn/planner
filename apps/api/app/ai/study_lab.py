@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 from app.ai.json_utils import parse_llm_json_object
 from app.ai.llm import chat_completion, is_llm_configured
 from app.ai.retrieval import PageRange, retrieve_chunks
+from app.ai.untrusted import UNTRUSTED_SYSTEM_RULE, wrap_untrusted_source
 from app.models.study_artifact import StudyArtifact
 from app.schemas.ai import Citation
 from app.schemas.study import (
@@ -32,15 +33,27 @@ _STUDY_ARTIFACT_NONEMPTY = (
 
 
 def _sources_block(chunks, *, context_text: str | None = None) -> str:
-    parts: list[str] = []
+    parts: list[str] = [UNTRUSTED_SYSTEM_RULE]
     if context_text and context_text.strip():
-        parts.append(f"[Highlight]\n{context_text.strip()}")
-    lines: list[str] = []
+        parts.append(
+            wrap_untrusted_source(
+                source_id="Highlight",
+                text=context_text.strip(),
+                header="[Highlight]",
+            )
+        )
+    blocks: list[str] = []
     for i, c in enumerate(chunks, start=1):
-        lines.append(f"[S{i}] resource={c.resource_id} page={c.page_number or '-'} chunk={c.chunk_index}\n{c.text}")
-    if lines:
-        parts.append("\n\n".join(lines))
-    return "\n\n".join(parts) if parts else "(no sources found)"
+        blocks.append(
+            wrap_untrusted_source(
+                source_id=f"S{i}",
+                text=c.text,
+                header=f"[S{i}] resource={c.resource_id} page={c.page_number or '-'} chunk={c.chunk_index}",
+            )
+        )
+    if blocks:
+        parts.append("\n\n".join(blocks))
+    return "\n\n".join(parts) if len(parts) > 1 else "(no sources found)"
 
 
 def _citations_from_chunks(chunks) -> list[Citation]:

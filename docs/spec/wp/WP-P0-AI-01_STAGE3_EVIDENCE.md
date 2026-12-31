@@ -1,0 +1,36 @@
+# WP-P0-AI-01 Stage 3 evidence
+
+**Candidate branch:** `cursor/wp-p0-ai-01-e16f`  
+**Baseline:** `d16d22550911ea2f58f08a647f1124c7ab3f58ac`  
+**Environment:** local API unit tests, Python 3.12, SQLite, no live Cursor key  
+**Gate 0C:** not declared
+
+## Commands and results
+
+| Command | Result |
+| --- | --- |
+| `python3 -m pytest -q` from `apps/api` | **153 passed** |
+| `python3 -m pytest -q tests/test_ai_isolation.py tests/test_ai_budgets.py tests/test_ai_eval_harness.py tests/test_ai_citations.py` | included in the 153 |
+
+Unexecuted: live Cursor isolation against a real agent process; production deploy; GitHub Actions on this SHA (recorded after CI reports). Do not treat those as passed.
+
+## Requirement evidence
+
+| ID | Evidence |
+| --- | --- |
+| SF-SEC-004 | `test_cursor_isolation_options_deny_tools_and_enable_sandbox`, `test_untrusted_wrapper_keeps_injection_as_data`, `test_ask_does_not_retrieve_other_users_chunks` |
+| SF-AI-001 | provider inventory on `GET /ai/usage`; Cursor remains adapter |
+| SF-AI-003 | existing `test_ai_ask_returns_grounded_citations_when_model_references_invalid_source` still passes; Ask wraps sources |
+| SFAI-001 | isolation + budget hooks |
+| SFAI-002 | `docs/spec/ai/SFAI-002_EVAL_DESIGN.md`, `test_synthetic_eval_harness_passes_offline` |
+| SFAI-003 | `test_local_inference_benchmark_does_not_promote` |
+| SFAI-011 | `test_capability_routing_keeps_math_deterministic`; quantization deferred |
+| SFAI-012 | `test_usage_ledger_records_tokens`, `test_daily_request_cap_fail_closed` |
+
+## Caps
+
+Placeholder config only. Owner numbers remain TODO in `OWNER_DECISIONS.md`.
+
+## CI
+
+Pending PR checks. Merge is blocked until WP-P0-CI-01 is on `main` and this PR's required checks pass.

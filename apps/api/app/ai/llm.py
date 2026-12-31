@@ -2,9 +2,14 @@ from __future__ import annotations
 
 import base64
 import os
-import tempfile
+from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import TimeoutError as FuturesTimeout
 from dataclasses import dataclass
-from pathlib import Path
+from uuid import UUID
+
+from app.ai.context import get_ai_context
+from app.ai.isolation import build_cursor_agent_options
+from app.core.config import get_settings
 
 
 @dataclass(frozen=True)
@@ -12,6 +17,10 @@ class LLMResult:
     content: str
     provider: str = "cursor"
     model_name: str | None = None
+    input_tokens: int | None = None
+    output_tokens: int | None = None
+    total_tokens: int | None = None
+    duration_ms: int | None = None
 
 
 def is_llm_configured() -> bool:
@@ -24,26 +33,72 @@ def _cursor_model_id() -> str:
     return (os.getenv("CURSOR_MODEL") or "auto").strip() or "auto"
 
 
-def _cursor_cwd() -> str:
-    """Sandboxed cwd so StudyFlows prompts don't mutate the app repo."""
-    configured = os.getenv("CURSOR_AGENT_CWD", "").strip()
-    if configured:
-        Path(configured).mkdir(parents=True, exist_ok=True)
-        return configured
-    root = Path(tempfile.gettempdir()) / "planner-cursor-agent"
-    root.mkdir(parents=True, exist_ok=True)
-    return str(root)
+def _model_selection(model: str | None = None):
+    from cursor_sdk import ModelSelection
+
+    model_id = (model or _cursor_model_id()).strip()
+    if model_id == "auto-smart":
+        from cursor_sdk import ModelParameterValue
+
+        return ModelSelection(
+            id="auto-smart",
+            params=[
+                ModelParameterValue(
+                    id="optimize_for",
+                    value=(os.getenv("CURSOR_OPTIMIZE_FOR") or "balanced"),
+                )
+            ],
+        )
+    return ModelSelection(id=model_id)
 
 
 def _extract_result_text(result) -> str:
     text = getattr(result, "result", None)
     if isinstance(text, str) and text.strip():
         return text.strip()
-    # Some SDK builds expose finished text via status + result fields only.
     status = getattr(result, "status", None)
     if status and status != "finished":
         raise RuntimeError(f"Cursor agent run status={status}")
     return (text or "").strip()
+
+
+def _usage_from_result(result) -> tuple[int | None, int | None, int | None, int | None]:
+    usage = getattr(result, "usage", None)
+    duration = getattr(result, "duration_ms", None)
+    if usage is None:
+        return None, None, None, duration
+    return (
+        getattr(usage, "input_tokens", None),
+        getattr(usage, "output_tokens", None),
+        getattr(usage, "total_tokens", None),
+        duration,
+    )
+
+
+def _current_user_id() -> UUID | str | None:
+    ctx = get_ai_context()
+    if ctx and ctx.user_id:
+        return ctx.user_id
+    return None
+
+
+def _run_cursor_prompt(message, *, api_key: str, model: str | None = None):
+    from cursor_sdk import Agent
+
+    settings = get_settings()
+    timeout = max(1, int(settings.ai_request_timeout_seconds))
+    options = build_cursor_agent_options(
+        api_key=api_key,
+        model_selection=_model_selection(model),
+        user_id=_current_user_id(),
+    )
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        future = pool.submit(Agent.prompt, message, options)
+        try:
+            return future.result(timeout=timeout)
+        except FuturesTimeout as exc:
+            future.cancel()
+            raise RuntimeError(f"Cursor agent timed out after {timeout}s") from exc
 
 
 def chat_completion(
@@ -62,25 +117,6 @@ def chat_completion(
     api_key = os.getenv("CURSOR_API_KEY", "").strip()
     if not api_key:
         raise RuntimeError("CURSOR_API_KEY not set")
-
-    from cursor_sdk import Agent, AgentOptions, LocalAgentOptions, ModelSelection
-
-    model_id = (model or _cursor_model_id()).strip()
-    # Router (Teams): auto-smart + optimize_for. Solo Auto fallback: id="auto".
-    if model_id == "auto-smart":
-        from cursor_sdk import ModelParameterValue
-
-        selection = ModelSelection(
-            id="auto-smart",
-            params=[
-                ModelParameterValue(
-                    id="optimize_for",
-                    value=(os.getenv("CURSOR_OPTIMIZE_FOR") or "balanced"),
-                )
-            ],
-        )
-    else:
-        selection = ModelSelection(id=model_id)
 
     if grounding == "strict":
         ground_rule = (
@@ -110,19 +146,21 @@ def chat_completion(
         "Otherwise return the final answer as plain text only."
     )
 
-    result = Agent.prompt(
-        prompt,
-        AgentOptions(
-            api_key=api_key,
-            model=selection,
-            local=LocalAgentOptions(cwd=_cursor_cwd()),
-        ),
-    )
+    result = _run_cursor_prompt(prompt, api_key=api_key, model=model)
     content = _extract_result_text(result)
     if not content:
         raise RuntimeError("Cursor agent returned an empty answer")
-    used_model = getattr(getattr(result, "model", None), "id", None) or model_id
-    return LLMResult(content=content, provider="cursor", model_name=str(used_model))
+    used_model = getattr(getattr(result, "model", None), "id", None) or (model or _cursor_model_id())
+    inp, out, total, duration = _usage_from_result(result)
+    return LLMResult(
+        content=content,
+        provider="cursor",
+        model_name=str(used_model),
+        input_tokens=inp,
+        output_tokens=out,
+        total_tokens=total,
+        duration_ms=duration,
+    )
 
 
 def recognize_handwriting(*, image_png_base64: str, mode: str = "text") -> LLMResult:
@@ -134,20 +172,11 @@ def recognize_handwriting(*, image_png_base64: str, mode: str = "text") -> LLMRe
     if not api_key:
         raise RuntimeError("CURSOR_API_KEY not set")
 
-    from cursor_sdk import (
-        Agent,
-        AgentOptions,
-        LocalAgentOptions,
-        ModelSelection,
-        SDKImage,
-        UserMessage,
-    )
+    from cursor_sdk import SDKImage, UserMessage
 
     raw = image_png_base64.strip()
     if raw.startswith("data:"):
-        # data:image/png;base64,....
         raw = raw.split(",", 1)[-1]
-    # Validate base64 early
     base64.b64decode(raw, validate=False)
 
     if mode == "math":
@@ -163,36 +192,22 @@ def recognize_handwriting(*, image_png_base64: str, mode: str = "text") -> LLMRe
             "No markdown fences."
         )
 
-    model_id = _cursor_model_id()
-    if model_id == "auto-smart":
-        from cursor_sdk import ModelParameterValue
-
-        selection = ModelSelection(
-            id="auto-smart",
-            params=[
-                ModelParameterValue(
-                    id="optimize_for",
-                    value=(os.getenv("CURSOR_OPTIMIZE_FOR") or "balanced"),
-                )
-            ],
-        )
-    else:
-        selection = ModelSelection(id=model_id)
-
     message = UserMessage(
         text=instruction,
         images=[SDKImage.data_image(raw, "image/png")],
     )
-    result = Agent.prompt(
-        message,
-        AgentOptions(
-            api_key=api_key,
-            model=selection,
-            local=LocalAgentOptions(cwd=_cursor_cwd()),
-        ),
-    )
+    result = _run_cursor_prompt(message, api_key=api_key)
     content = _extract_result_text(result)
     if not content:
         raise RuntimeError("Cursor agent returned empty handwriting recognition")
-    used_model = getattr(getattr(result, "model", None), "id", None) or model_id
-    return LLMResult(content=content, provider="cursor", model_name=str(used_model))
+    used_model = getattr(getattr(result, "model", None), "id", None) or _cursor_model_id()
+    inp, out, total, duration = _usage_from_result(result)
+    return LLMResult(
+        content=content,
+        provider="cursor",
+        model_name=str(used_model),
+        input_tokens=inp,
+        output_tokens=out,
+        total_tokens=total,
+        duration_ms=duration,
+    )

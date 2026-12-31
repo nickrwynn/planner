@@ -35,6 +35,18 @@ class Settings(BaseSettings):
     rate_limit_window_seconds: int = 60
     rate_limit_max_requests: int = 120
 
+    # AI isolation and free-tier caps.
+    # TODO(owner): exact free-tier AI cap numbers are not set (OWNER_DECISIONS.md §4.1).
+    # Placeholder defaults below are configuration only and are not owner-approved limits.
+    ai_agent_cwd_root: str = ""
+    ai_request_timeout_seconds: int = 45
+    ai_max_tokens_per_request: int = 4096
+    ai_max_cost_usd_per_request: float = 0.50
+    ai_estimated_usd_per_1k_tokens: float = 0.01
+    ai_free_tier_daily_request_cap: int = 20
+    ai_free_tier_monthly_request_cap: int = 200
+    ai_free_tier_daily_token_cap: int = 40000
+
     # Canvas OAuth (developer key). Required for Connect with OAuth.
     canvas_oauth_client_id: str = ""
     canvas_oauth_client_secret: str = ""
