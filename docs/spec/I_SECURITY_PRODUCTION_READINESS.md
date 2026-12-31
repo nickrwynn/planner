@@ -1,7 +1,7 @@
 # I. Security and production readiness plan
 
 **Master spec:** [`MASTER_SPEC.md`](MASTER_SPEC.md) §§63–69, 89  
-**Amendments:** [`ADDENDUM_001.md`](ADDENDUM_001.md)  
+**Amendments:** [`ADDENDUM_001.md`](ADDENDUM_001.md), [`ADDENDUM_002.md`](ADDENDUM_002.md)  
 **Baseline SHA:** `9d02363`  
 **This document does not change code.**
 
@@ -46,7 +46,7 @@ Ordinary users must see sign-in/recovery guidance, not raw bearer errors (spec �
 
 - **Evidence:** `POST /integrations/canvas/session` stores `canvas_session`. iPad `CanvasLoginPlugin` captures the cookie after `/users/self`. QR path calls `mobile_verify.json` with a Canvas iPhone User-Agent and uses returned `client_id`/`client_secret` (`canvas_qr_login.py`).
 - **Impact:** session cookies expire and are not a durable grant; QR path impersonates the official mobile app and may violate Canvas terms. Spec §54: do not expand unofficial credential handling without authorization and policy review.
-- **Plan:** owner decision; prefer institution OAuth developer keys; keep PAT as advanced fallback; treat cookie capture as a documented temporary path if the owner accepts residual risk for TAMU Duo.
+- **Plan:** OD-07/OD-08 as amended 2026-12-31. Institutional authorization is UNKNOWN; Nick is asking TAMU. Keep cookie capture and QR/`mobile_verify` as-is and do not expand them. Prefer institution OAuth developer keys; keep PAT as advanced fallback. Unresolved authorization remains a Gate 0C blocker. If TAMU does not authorize QR, disable it server-side.
 - **Tests:** unauthorized integration access.
 
 ### 2.4 S3 incomplete
@@ -103,7 +103,7 @@ Independent verification is in [`A_CURRENT_STATE_AUDIT.md`](A_CURRENT_STATE_AUDI
 | Prompt injection | Ask concatenates chunk text; Cursor agent | delimit untrusted sources; tool allowlist already partly prompted |
 | iOS remote WebView | `capacitor.config.ts` | treat host XSS as full compromise; pin origin |
 | Local disk durability | `STORAGE_BACKEND=local`, `./data` mount | backups + restore drill |
-| Split public origins | sslip.io vs CloudFront vs mystudyflow.app docs | one production origin |
+| Split public origins | sslip.io vs CloudFront vs mystudyflow.app docs | selected origin `mystudyflow.app` after TAMU unblock and validation; until then keep sslip.io and the TestFlight origin guard |
 | Secret regeneration | Lightsail script always `New-AppSecret` | reuse existing remote `.env` |
 | No password reset / email verify | auth routes | required before broader beta |
 | Register/login error copy | login reveals whether email exists | consider generic errors later |
@@ -136,7 +136,7 @@ See [`H_IMPLEMENTATION_TRACKER.md`](H_IMPLEMENTATION_TRACKER.md) sequence 0–13
 - [ ] Lightsail/bootstrap files present
 - [ ] Backup restore drill recorded
 - [ ] Resource read path works for the chosen storage backend
-- [ ] Canvas auth policy accepted by owner
+- [ ] Canvas auth policy accepted by owner (authorization currently UNKNOWN; TAMU inquiry pending; no expansion)
 - [ ] User-facing auth errors are non-raw
 - [ ] Privacy review started (no compliance claims)
 

@@ -1,8 +1,8 @@
 # B. Master product requirements and traceability
 
 **Master spec:** [`MASTER_SPEC.md`](MASTER_SPEC.md) (frozen)  
-**Amendments:** [`ADDENDUM_001.md`](ADDENDUM_001.md)  
-**Proposed AI mapping:** [`ADDENDUM_002.md`](ADDENDUM_002.md) SFAI-001…012; not adopted and not implemented. SF-AI-001 remains owned by WP-P0-AI-01. SF-CAL-002 intent work stays on WP-P1-CAL-02 and does not block WP-P1-CAL-01.  
+**Amendments:** [`ADDENDUM_001.md`](ADDENDUM_001.md), [`ADDENDUM_002.md`](ADDENDUM_002.md)  
+**Adopted AI mapping:** [`ADDENDUM_002.md`](ADDENDUM_002.md) SFAI-001…012 are approved requirements and are not implemented. SF-AI-001 remains owned by WP-P0-AI-01. SF-CAL-002 intent work stays on WP-P1-CAL-02 and does not block WP-P1-CAL-01.  
 **Baseline:** `9d02363` / iOS build 22  
 **Status values:** `open` · `cleared` · `blocked` · `deferred`  
 **Implementation status of current product:** `implemented` · `partial` · `missing` · `conflict`
@@ -161,7 +161,7 @@ Non-negotiables from spec §93 are marked **NN**.
 | SF-SEC-005 | 67 | Privacy/compliance review; no unsupported legal claims | missing | 8 |
 | SF-OPS-001 | 68 | Reproducible deploy, stable secrets, durable storage, backups, rollback | partial / conflict | 0 |
 | SF-OPS-002 | 69 | Observability without logging secrets or raw documents | partial | 0, 8 |
-| SF-COM-001 | 70–74 | Positioning, freemium hypotheses, beta progression, metrics | missing | 8 |
+| SF-COM-001 | 70–74 | Positioning, approved freemium structure, beta progression, metrics | missing | 8 |
 | SF-TST-001 | 87–89 | Scheduling, learning, and security test requirements; production-mode auth e2e | missing | 0–8 |
 | SF-DEF-001 | 91 | Do not prematurely add K8s, graph DB, vector DB, multi-agent, etc. | currently respected | all |
 
@@ -264,6 +264,25 @@ All 89 IDs are mapped. Status remains `open` until evidence exists. `XC-*` means
 The 21 previously unmapped IDs were: SF-GOV-002, SF-PRD-003, SF-PRD-005, SF-PRD-006, SF-STG-002, SF-BLD-007, SF-CTL-001, SF-TIC-001, SF-ME-001, SF-AI-001, SF-AI-003, SF-AI-004, SF-UX-006, SF-GRD-001, SF-RES-001, SF-SRC-001, SF-ARC-001, SF-API-001, SF-SEC-004, SF-OPS-002, SF-DEF-001. They are included above.
 
 Implementation commit and verification evidence columns remain empty until Stage 2/3 of the responsible package.
+
+## Adopted first-party AI requirements
+
+SFAI-001…012 are approved requirements from OD-21 / [`ADDENDUM_002.md`](ADDENDUM_002.md). Approval does not mean implemented. Status remains `open` until evidence exists.
+
+| ID | Requirement | Work package / control | Acceptance ID | Test ID | Status |
+| --- | --- | --- | --- | --- | --- |
+| SFAI-001 | Provider inventory, abstraction, budget hooks, security boundaries | WP-P0-AI-01 | AC-SFAI-001 | T-SFAI-001 | open |
+| SFAI-002 | Offline eval corpus and harness; synthetic data only at design time | WP-P0-AI-01 | AC-SFAI-002 | T-SFAI-002 | open |
+| SFAI-003 | Local inference benchmark after AI-01 boundaries | WP-P0-AI-01 | AC-SFAI-003 | T-SFAI-003 | open |
+| SFAI-004 | Schedule intent fixtures; does not block CAL-01 | WP-P1-CAL-02 | AC-SFAI-004 | T-SFAI-004 | open |
+| SFAI-005 | Narrow intent model; may suggest, never commit or relax hard constraints | WP-P1-CAL-02 | AC-SFAI-005 | T-SFAI-005 | open |
+| SFAI-006 | Duration and preference models from M2 events | WP-P2-INT-02B | AC-SFAI-006 | T-SFAI-006 | open |
+| SFAI-007 | Local retrieval/embeddings; pgvector only if justified | later search work | AC-SFAI-007 | T-SFAI-007 | open |
+| SFAI-008 | Prerequisite/method models from M2/M4 evidence | WP-P1-LRN-01 | AC-SFAI-008 | T-SFAI-008 | open |
+| SFAI-009 | Teaching-model adaptation after eval; no raw learner data by default | WP-P1-LRN-01 | AC-SFAI-009 | T-SFAI-009 | open |
+| SFAI-010 | Deterministic assessment/math validation | WP-P1-LRN-01 | AC-SFAI-010 | T-SFAI-010 | open |
+| SFAI-011 | Routing, quantization, latency after benchmarks | WP-P0-AI-01 | AC-SFAI-011 | T-SFAI-011 | open |
+| SFAI-012 | Provider reduction and unit economics; usage ledger starts at AI-01; billing remains M8 | WP-P0-AI-01, WP-P2-COM-01 | AC-SFAI-012 | T-SFAI-012 | open |
 
 ## Contradictions (existing product vs spec)
 

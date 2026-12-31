@@ -1,8 +1,9 @@
 # J. Testing and release strategy
 
 **Master spec:** [`MASTER_SPEC.md`](MASTER_SPEC.md) §§86–90, 68  
-**Amendments:** [`ADDENDUM_001.md`](ADDENDUM_001.md)  
-**Baseline CI:** red on `api_tests` and `e2e` at `9d02363`
+**Amendments:** [`ADDENDUM_001.md`](ADDENDUM_001.md), [`ADDENDUM_002.md`](ADDENDUM_002.md)  
+**Baseline CI:** red on `api_tests` and `e2e` at `9d02363`  
+**CI-01:** Stage 1 R2 cleared; Stage 2 implementation belongs in a separate PR. Gate 0A stays open until that evidence exists.
 
 Do not fabricate test evidence. Record command, environment, test counts, results, and candidate SHA. A requirement is not implemented merely because it is documented. Passing tests, production-equivalent configuration, and verified recovery are required.
 
@@ -64,7 +65,8 @@ External beta only after Gate 0C. Isolated feature work with synthetic data may 
 - User can sign in, recover from invalid session, and use existing study/calendar features
 - No raw `Invalid bearer token` on dashboard
 - Database **and** file restore has been drilled, not merely backup creation
-- Owner accepts residual Canvas credential risk or OAuth is the default
+- Canvas cookie/QR authorization is resolved with TAMU; until then those methods stay as-is, unexpanded, and Gate 0C remains blocked
+- `mystudyflow.app` is unblocked and validated, or TestFlight remains on sslip.io with the origin guard in place
 
 Later betas follow spec §73 as hypotheses (10/30/100 users), not commitments.
 

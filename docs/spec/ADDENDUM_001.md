@@ -16,7 +16,9 @@ This addendum records approved amendments. It does not rewrite the frozen master
 | Phase 0 technical architecture | APPROVED WITH AMENDMENTS |
 | Phase 0 completion | NOT CLEARED |
 | WP-P0-CI-01 Stage 1 planning | AUTHORIZED |
-| WP-P0-CI-01 implementation | NOT AUTHORIZED until Stage 1 plan is independently reviewed |
+| WP-P0-CI-01 Stage 1 R2 plan | CLEARED 2026-12-31 at `8cb2c0b` |
+| WP-P0-CI-01 Stage 2 implementation | AUTHORIZED in a separate PR; not in this documentation PR |
+| First-party AI strategy (ADDENDUM_002) | ADOPTED 2026-12-31; implementation not authorized by adoption |
 | External beta and commercial production | NO_GO |
 | Feature development beyond approved WP scope | NOT AUTHORIZED |
 
@@ -39,18 +41,20 @@ Do not modify production infrastructure, deploy new application versions, merge 
 
 ## 3. Commercial amendment
 
-The frozen spec §71 Plus/Pro prices (`$7.99` / `$14.99`) are superseded as the current pricing hypotheses.
+The frozen spec §71 Plus/Pro prices (`$7.99` / `$14.99`) are superseded. Owner decisions of 2026-12-31 approve the commercial structure below. Numeric free-tier AI caps, payment-provider integration, platform fees, and measured unit economics remain later work.
 
-| Plan | Monthly hypothesis | Annual hypothesis |
+| Plan | Monthly | Annual |
 | --- | --- | --- |
 | Free | `$0` | `$0` |
 | StudyFlows Calendar | `$4.99` | `$39.99` |
 | StudyFlows Complete | `$8.99` | `$79.99` |
 
-- Monthly prices `$4.99` and `$8.99` are the owner's latest proposed pricing direction.
-- A 14-day Complete trial, a permanent free tier, and the annual prices `$39.99` / `$79.99` remain **hypotheses pending owner confirmation** and cost/retention data.
-- Do not finalize pricing, payment-provider integration, platform fees, or usage allowances without owner approval.
-- Introduce cost and usage accounting early enough to validate these prices.
+- Monthly prices `$4.99` Calendar and `$8.99` Complete remain the approved monthly prices.
+- Annual prices `$39.99` Calendar and `$79.99` Complete are **APPROVED**.
+- A permanent free tier is **APPROVED**. It is limited and includes tight AI caps. Exact numeric caps are not yet specified.
+- A 14-day Complete free trial is **APPROVED**.
+- User data remains available and exportable on downgrade. Entitlements and inference limits are server-side.
+- Introduce cost and usage accounting early enough to operate these prices and caps. Billing implementation remains M8 / `WP-P2-COM-01`.
 
 ## 4. Required planning-pack amendments
 
@@ -80,6 +84,8 @@ After Gate 0B, isolated feature development with synthetic test data may proceed
 
 ## 6. Implementation authorization now
 
-Only Stage 1 planning for `WP-P0-CI-01` is authorized. See [`wp/WP-P0-CI-01_STAGE1_PLAN.md`](wp/WP-P0-CI-01_STAGE1_PLAN.md).
+`WP-P0-CI-01` Stage 1 R2 is cleared. Stage 2 implementation is authorized in a **separate** PR. This documentation PR does not change CI, application code, or infrastructure. See [`wp/WP-P0-CI-01_STAGE1_PLAN.md`](wp/WP-P0-CI-01_STAGE1_PLAN.md).
 
-Phase 0 remains OPEN. Production remains NO_GO.
+[`ADDENDUM_002.md`](ADDENDUM_002.md) is adopted as planning direction. Adoption does not authorize AI implementation.
+
+Phase 0 remains OPEN. Production remains NO_GO. External beta remains NO_GO until Gate 0C.

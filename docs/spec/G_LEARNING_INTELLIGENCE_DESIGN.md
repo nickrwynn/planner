@@ -1,13 +1,13 @@
 # G. Learning intelligence design
 
 **Master spec:** [`MASTER_SPEC.md`](MASTER_SPEC.md) Part II–III, §§79–80  
-**Amendments:** [`ADDENDUM_001.md`](ADDENDUM_001.md)  
+**Amendments:** [`ADDENDUM_001.md`](ADDENDUM_001.md), [`ADDENDUM_002.md`](ADDENDUM_002.md)  
 **Requirements:** SF-LRN-*, SF-KG-*, SF-LS-*, SF-EV-*, SF-MS-*, SF-RET-*, SF-TIC-001, SF-ME-001  
 **Baseline:** client effort timers, quiz/recall mastery %, token-overlap comprehension, Ask/Study Lab generation. No graph, ledger, or retention scheduler.
 
 Early product value must not wait on months of personalized data (spec commercial note). Descriptive analytics first.
 
-Proposed tutoring direction: deterministic assessment first; any teaching model is evaluated against that baseline and does not train on raw learner data by default. See [`ADDENDUM_002.md`](ADDENDUM_002.md).
+Adopted tutoring direction: deterministic assessment first; any teaching model is evaluated against that baseline and does not train on raw learner data by default. See [`ADDENDUM_002.md`](ADDENDUM_002.md). SFAI-008/009/010 are approved requirements and are not implemented.
 
 ## 1. Initial learning (Phase 4)
 

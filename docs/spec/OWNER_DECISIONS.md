@@ -1,11 +1,12 @@
 # Owner decisions
 
 **Master spec:** [`MASTER_SPEC.md`](MASTER_SPEC.md) (frozen)  
-**Addendum:** [`ADDENDUM_001.md`](ADDENDUM_001.md)  
+**Addenda:** [`ADDENDUM_001.md`](ADDENDUM_001.md), [`ADDENDUM_002.md`](ADDENDUM_002.md)  
 **Authorization:** [`reviews/2026-12-31_PHASE0_INDEPENDENT_REVIEW.md`](reviews/2026-12-31_PHASE0_INDEPENDENT_REVIEW.md) §14  
+**Later owner decisions:** 2026-12-31, recorded below  
 **Audience:** Nick Wynn
 
-Phase 0 planning direction is approved with amendments. Phase 0 is **not cleared**. Production and external beta are **NO_GO**. Only `WP-P0-CI-01` Stage 1 planning is authorized.
+Phase 0 planning direction is approved with amendments. Phase 0 is **not cleared**. Production and external beta are **NO_GO**. `WP-P0-CI-01` Stage 1 R2 is cleared; Stage 2 implementation is authorized in a separate PR, not this documentation PR.
 
 ## 1. Specification assumptions — decided
 
@@ -18,11 +19,12 @@ Phase 0 planning direction is approved with amendments. Phase 0 is **not cleared
 | Database | Approve | PostgreSQL first, including relational graphs; pgvector only when justified |
 | Architecture | Approve | Modular monolith, worker, existing frontend/native shell |
 | Navigation | Approve as hypothesis | Today, Calendar, Learning Paths, Study, Library, Insights; validate by usability testing |
-| Pricing | Amend | Calendar `$4.99`/mo and Complete `$8.99`/mo are current monthly hypotheses. Annual `$39.99`/`$79.99`, 14-day Complete trial, and permanent free tier remain hypotheses pending owner confirmation |
+| Pricing | Approve | Calendar `$4.99`/mo and `$39.99`/yr; Complete `$8.99`/mo and `$79.99`/yr. Permanent free tier approved, limited, with tight AI caps. 14-day Complete trial approved. Exact free-tier AI cap numbers remain unspecified |
 | Development governance | Approve | Three-stage packages for substantial changes; lighter process for small copy/visual fixes |
 | Initial market | Approve with qualification | College STEM is the marketing beachhead; universal architecture is day-one |
+| First-party AI | Adopt | [`ADDENDUM_002.md`](ADDENDUM_002.md) adopted as written (OD-21). SFAI-001…012 are approved requirements. Adoption is not implementation authorization |
 
-## 2. OD-01 to OD-20 — decided
+## 2. OD-01 to OD-21 — decided
 
 | ID | Decision | Record |
 | --- | --- | --- |
@@ -32,10 +34,10 @@ Phase 0 planning direction is approved with amendments. Phase 0 is **not cleared
 | OD-04 | AMEND | `localStorage` only as a temporary controlled-remediation exception. Secure session storage before broader beta. Prohibit shared production browser bearer tokens. |
 | OD-05 | AMEND | Keep compatibility temporarily; shorten access-token lifetime after refresh/revocation exist. Verify deployed Compose actually propagates TTL (`AUTH_JWT_TTL_HOURS` is not currently passed in `docker-compose.yml`). |
 | OD-06 | APPROVE | Disable unauthenticated passwordless account claiming in production. Preserve existing account data. Require authorized recovery. |
-| OD-07 | AMEND | Prefer institution-authorized OAuth or permitted PAT. Do not expand session-cookie capture without authorization and security review. |
-| OD-08 | APPROVE | Disable unofficial QR/`mobile_verify` unless institutionally authorized. Enforce server-side. |
+| OD-07 | AMEND | Prefer institution-authorized OAuth or permitted PAT. Canvas cookie-capture authorization is **UNKNOWN**; Nick is asking TAMU. Keep the current cookie path as-is and do not expand it. Unresolved authorization remains a Gate 0C blocker. |
+| OD-08 | AMEND | Unofficial QR/`mobile_verify` authorization is **UNKNOWN**; Nick is asking TAMU. Keep the current QR path as-is and do not expand it. Do not treat this as institutional authorization. Unresolved authorization remains a Gate 0C blocker. The earlier “disable unless authorized” end state applies if TAMU does not authorize the method. |
 | OD-09 | AMEND | Local storage for private beta only after a database-and-file recovery drill. Do not enable incomplete S3. |
-| OD-10 | AMEND | One verified stable HTTPS production origin. Prefer the custom domain if campus access, certificates, callbacks, and WebView behavior are validated. |
+| OD-10 | AMEND | Selected production origin is `mystudyflow.app`. Nick will ask TAMU to unblock it on campus OpenDNS. Until it is unblocked and validated for certificates, API routing, OAuth callbacks, and TestFlight, keep the current sslip.io origin (`https://54.174.177.206.sslip.io`) and keep the `mystudyflow.app` guard in `.github/workflows/ios-testflight.yml`. |
 | OD-11 | APPROVE | Keep Capacitor. Require origin restrictions and native bridge security tests. |
 | OD-12 | AMEND | Keep `courses` as compatibility facade. Define field authority, institution identity, association consistency, deletion, and rollback. |
 | OD-13 | AMEND | Approve six-stage mapping for new compatibility templates. Preserve historical and in-progress run semantics. |
@@ -46,23 +48,22 @@ Phase 0 planning direction is approved with amendments. Phase 0 is **not cleared
 | OD-18 | AMEND | Privacy review, disclosure, retention, and third-party processing safeguards before inviting external users. No unsupported compliance claims. |
 | OD-19 | AMEND | Pin compatible runner and Playwright versions, frozen installs, development and production-equivalent bearer coverage. |
 | OD-20 | APPROVE | PR #1 may merge separately as a baseline-specific functionality reference after normal review. |
+| OD-21 | APPROVE | Adopt [`ADDENDUM_002.md`](ADDENDUM_002.md) as written. SFAI-001…012 are approved requirements. Adoption does not authorize AI implementation. |
 
 ## 3. Contradictions
 
-Unchanged in substance from the original pack; handling is now bound by the decisions above. Canvas cookie/QR, localStorage sessions, course-centered IA, and current StudyFlow sequences remain contradictions until the corresponding packages land or the capability is disabled.
+Unchanged in substance from the original pack; handling is now bound by the decisions above. Canvas cookie/QR, localStorage sessions, course-centered IA, and current StudyFlow sequences remain contradictions until the corresponding packages land or the capability is disabled. Cookie/QR stay in place for now and are not expanded.
 
 ## 4. Still needing owner confirmation
 
-These were **not** finally confirmed by the adopted approval block:
+The 2026-12-31 commercial, origin, Canvas, CI-01, and Addendum 002 items are decided. These remain open:
 
-1. Annual prices `$39.99` Calendar and `$79.99` Complete.
-2. Permanent free tier scope and limits.
-3. 14-day Complete trial duration.
-4. Exact production origin (OD-10 requires validation first).
-5. Whether any current production Canvas cookie/QR use is institutionally authorized; until then OD-08 disables QR and OD-07 forbids expansion.
-6. Independent clearance of the CI-01 Stage 1 **R2** plan before implementation.
-7. Whether to adopt proposed [`ADDENDUM_002.md`](ADDENDUM_002.md) first-party AI strategy.
+1. Exact numeric limits for the approved free-tier AI caps.
+2. TAMU OpenDNS unblock of `mystudyflow.app`, then validation of certificates, API routing, OAuth callbacks, and TestFlight before leaving sslip.io or removing the TestFlight origin guard.
+3. TAMU / institutional answer on whether current Canvas cookie capture and QR/`mobile_verify` are authorized. Until then both stay as-is, unexpanded, and Gate 0C remains blocked on this point.
+4. Stage 2 implementation evidence for `WP-P0-CI-01` in a separate PR. Gate 0A stays open until that evidence exists.
+5. Phase 0 / M0 completion, Gate 0B, and Gate 0C. Production and external beta remain NO_GO.
 
 ## 5. Authorized next step
 
-Review the CI-01 R2 plan and the proposed AI addendum. Do not implement CI or AI work until separately authorized. Default remains: no expansion of unauthorized Canvas methods.
+Implement `WP-P0-CI-01` Stage 2 in a separate PR against the cleared R2 plan. Do not implement CI-01 in this documentation PR. Do not implement AI work from Addendum 002 until a later package is separately authorized. Default remains: no expansion of Canvas cookie or QR methods while authorization is unknown.

@@ -1,12 +1,12 @@
 # WP-P0-CI-01 Stage 1 plan — R2
 
-**Status:** Stage 1 R2 planning only. Implementation is **not** authorized.  
+**Status:** Stage 1 R2 **CLEARED** 2026-12-31 at `8cb2c0b2745c586544949b1de8657e4cf8870a97`. Stage 2 implementation is authorized in a **separate** PR. This documentation PR does not implement it.  
 **Prior plan head:** `a55c2dede503261ac499fa828b215f03f1e5be6e`  
 **R2 review:** [`../reviews/2026-12-31_PHASE0_REREVIEW.md`](../reviews/2026-12-31_PHASE0_REREVIEW.md)  
 **Pinned runtime baseline:** `9d023630edc930d7c36efb27ffe8c121306d8e6e`  
 **This document does not change CI, code, or infrastructure.**
 
-Gate 0A remains OPEN. Stage 2 waits for owner/independent clearance of this R2 plan.
+Gate 0A remains OPEN until Stage 2 evidence exists. Later plan text at `d55943c` only tightened the routes-manifest check to a parsed `/backend` rewrite assertion; Stage 2 follows the current plan.
 
 ## 1. Pinned identities
 
@@ -183,7 +183,7 @@ Revert the Stage 2 commits. CI returns to the current red baseline. No data migr
 
 ## 10. Stage 2 acceptance gates
 
-Stage 2 starts only after this R2 plan is cleared.
+Stage 2 is cleared to start in a separate implementation PR. This documentation PR does not implement it.
 
 1. Both pytest invocations run with a correct import configuration.
 2. Existing coverage and assertions are preserved.

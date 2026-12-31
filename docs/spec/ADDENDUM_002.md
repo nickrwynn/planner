@@ -1,11 +1,12 @@
-# Addendum 002 — Proposed first-party AI strategy
+# Addendum 002 — First-party AI strategy
 
-**Status:** PROPOSED. Not owner-adopted. Not an implementation authorization.  
+**Status:** ADOPTED 2026-12-31 as written. Not an implementation authorization.  
 **Frozen spec:** [`MASTER_SPEC.md`](MASTER_SPEC.md) unchanged  
-**Prior adopted amendment:** [`ADDENDUM_001.md`](ADDENDUM_001.md) unchanged  
-**Source:** [`reviews/2026-12-31_PHASE0_REREVIEW.md`](reviews/2026-12-31_PHASE0_REREVIEW.md)
+**Prior adopted amendment:** [`ADDENDUM_001.md`](ADDENDUM_001.md)  
+**Source:** [`reviews/2026-12-31_PHASE0_REREVIEW.md`](reviews/2026-12-31_PHASE0_REREVIEW.md)  
+**Owner decision:** OD-21
 
-This records a proposed architectural direction: prefer narrow first-party AI over per-request external APIs, without training a general foundation model from scratch. Promotion requires measured evaluation against a deterministic baseline.
+This records the adopted architectural direction: prefer narrow first-party AI over per-request external APIs, without training a general foundation model from scratch. Promotion requires measured evaluation against a deterministic baseline. SFAI-001 through SFAI-012 are approved requirements. Adoption does not authorize model training, provider replacement, or AI implementation inside CI-01.
 
 ## 1. Deterministic first
 
@@ -47,7 +48,7 @@ Do not replace a working provider merely because a self-hosted model exists. Sch
 
 ## 6. Workstream mapping
 
-Planning IDs only. No AI implementation is authorized inside CI-01.
+Approved requirement IDs. No AI implementation is authorized inside CI-01.
 
 | ID | Scope | Tracker attachment |
 | --- | --- | --- |
@@ -68,4 +69,4 @@ CAL-01 remains the deterministic calendar foundation after Gate 0B. Raw learner 
 
 ## 7. Commercial notes
 
-Monthly `$4.99` Calendar and `$8.99` Complete remain hypotheses. The 14-day Complete trial, permanent limited Free tier, and annual `$39.99` / `$79.99` remain pending explicit confirmation and unit-economics evidence. User data stays available and exportable on downgrade. Entitlements and inference limits are server-side. College STEM/TAMU is the marketing beachhead, not product scope. No external beta before Gate 0C.
+Commercial terms are recorded in [`ADDENDUM_001.md`](ADDENDUM_001.md) §3: monthly `$4.99` / `$8.99`, annual `$39.99` / `$79.99`, permanent limited free tier with tight AI caps, and a 14-day Complete trial. Exact free-tier AI cap numbers remain unspecified. User data stays available and exportable on downgrade. Entitlements and inference limits are server-side. College STEM/TAMU is the marketing beachhead, not product scope. No external beta before Gate 0C.

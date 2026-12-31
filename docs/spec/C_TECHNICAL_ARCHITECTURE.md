@@ -1,7 +1,7 @@
 # C. Master technical architecture
 
 **Master spec:** [`MASTER_SPEC.md`](MASTER_SPEC.md) §§59–62, 41–44, 91  
-**Amendments:** [`ADDENDUM_001.md`](ADDENDUM_001.md)  
+**Amendments:** [`ADDENDUM_001.md`](ADDENDUM_001.md), [`ADDENDUM_002.md`](ADDENDUM_002.md)  
 **Baseline:** `9d02363`  
 **Architecture decision:** modular monolith — owner-approved with amendments
 
@@ -124,7 +124,7 @@ Target (spec §41–42):
 
 Cursor can remain a provider adapter. Do not add a multi-agent mesh.
 
-Proposed first-party direction, not yet adopted: [`ADDENDUM_002.md`](ADDENDUM_002.md). Deterministic calendar and assessment paths must work with every external model disabled. Learned models may suggest only.
+Adopted first-party direction: [`ADDENDUM_002.md`](ADDENDUM_002.md) (OD-21). SFAI-001…012 are approved requirements and are not implemented. Deterministic calendar and assessment paths must work with every external model disabled. Learned models may suggest only. Adoption does not authorize AI implementation.
 
 Treat retrieved document text as data, not instructions. Current Ask path concatenates chunk text into the user prompt with no injection delimiter policy.
 
@@ -165,7 +165,7 @@ Private beta may stay single-node if:
 - backups restore
 - object storage is either unused or complete
 
-Current deploy story is split: Lightsail script, sslip.io TestFlight URL, CloudFront comments, Cloudflare docs. Architecture requires one production origin and stable secrets before beta expansion.
+Current deploy story is split: Lightsail script, sslip.io TestFlight URL, CloudFront comments, Cloudflare docs. Selected production origin is `mystudyflow.app` after TAMU OpenDNS unblock and validation of certificates, API routing, OAuth callbacks, and TestFlight. Until then keep sslip.io and the TestFlight origin guard. Architecture still requires stable secrets before beta expansion.
 
 iOS remains Capacitor remote WebView until a native rewrite is justified (spec §91).
 

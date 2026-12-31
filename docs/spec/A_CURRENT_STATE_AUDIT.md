@@ -4,7 +4,7 @@
 **Audit date:** 2026-12-31  
 **Amended:** 2026-12-31 per [`ADDENDUM_001.md`](ADDENDUM_001.md) and the adopted independent review  
 **Method:** Read-only inspection of source, migrations, configs, tests, workflows, and infra. Existing docs were treated as claims to verify. `docs/FUNCTIONALITY.md` on PR #1 (`cursor/functionality-writeup-b1c1`) was used as a starting index and then checked against code.  
-**Master spec:** [`MASTER_SPEC.md`](MASTER_SPEC.md) (frozen). Later owner decisions live in the addendum.
+**Master spec:** [`MASTER_SPEC.md`](MASTER_SPEC.md) (frozen). Later owner decisions live in the addenda and [`OWNER_DECISIONS.md`](OWNER_DECISIONS.md). This audit remains a baseline snapshot: TestFlight still uses sslip.io, and Canvas cookie/QR authorization is still unknown.
 
 This audit does not change application code.
 

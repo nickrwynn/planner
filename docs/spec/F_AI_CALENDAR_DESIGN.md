@@ -1,7 +1,7 @@
 # F. AI calendar design
 
 **Master spec:** [`MASTER_SPEC.md`](MASTER_SPEC.md) §§27–40, 50, 78, 87  
-**Amendments:** [`ADDENDUM_001.md`](ADDENDUM_001.md)  
+**Amendments:** [`ADDENDUM_001.md`](ADDENDUM_001.md), [`ADDENDUM_002.md`](ADDENDUM_002.md)  
 **Requirements:** SF-CAL-001 … SF-CAL-015  
 **Baseline:** manual month calendar over `tasks`; heuristic `/planner/next`. No optimizer, drafts, or external calendars.
 
@@ -51,7 +51,7 @@ Proposed solver: Google OR-Tools CP-SAT (owner verification).
 
 Hybrid architecture per spec §33. LLM does not certify validity.
 
-Manual and structured calendar operations, the solver, and the independent validator must work with every model provider disabled. A future intent model may propose typed constraints; it may not relax hard constraints or commit a schedule. See proposed [`ADDENDUM_002.md`](ADDENDUM_002.md).
+Manual and structured calendar operations, the solver, and the independent validator must work with every model provider disabled. A future intent model may propose typed constraints; it may not relax hard constraints or commit a schedule. See adopted [`ADDENDUM_002.md`](ADDENDUM_002.md). SFAI-004/005 attach to CAL-02 and do not block CAL-01.
 
 Profiles: Balanced, Front-loaded, Performance-oriented, Low-stress, Deep work, Custom. Alternatives must differ meaningfully. If only one feasible schedule exists, say so.
 

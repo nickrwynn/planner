@@ -2,9 +2,9 @@
 
 **Master spec:** [`MASTER_SPEC.md`](MASTER_SPEC.md) §§75–86, 92–93  
 **Amendments:** [`ADDENDUM_001.md`](ADDENDUM_001.md)  
-**Proposed, not adopted:** [`ADDENDUM_002.md`](ADDENDUM_002.md)  
+**Adopted AI strategy:** [`ADDENDUM_002.md`](ADDENDUM_002.md) (OD-21). SFAI-001…012 are approved requirements. Adoption is not implementation authorization.  
 **Governance:** three-stage planning → implementation/verification → evidence for substantial changes  
-**Authorization now:** CI-01 Stage 1 R2 planning only. Stage 2 is not authorized. Phase 0 is OPEN. Production is NO_GO.
+**Authorization now:** CI-01 Stage 1 R2 cleared at `8cb2c0b`. Stage 2 implementation is authorized in a separate PR. Phase 0 is OPEN. Production is NO_GO.
 
 Priority: `P0` blocks safe development/beta · `P1` flagship value · `P2` later intelligence/commercial.
 
@@ -80,7 +80,7 @@ Hard dependencies are listed. After Gate 0A, AUTH/OPS/STO **planning** may overl
 | Order | ID | Hard depends | Gate | Safe parallel |
 | --- | --- | --- | --- | --- |
 | 0 | WP-P0-CONTAIN-01 | none | before/alongside 0A | assessment only; may restrict live capabilities |
-| 1 | WP-P0-CI-01 | CONTAIN-01 started | Gate 0A | none for implementation until Stage 1 approved |
+| 1 | WP-P0-CI-01 | CONTAIN-01 started | Gate 0A | Stage 2 implementation authorized in a separate PR |
 | 2 | WP-P0-AUTH-01 | CI-01 | 0B | planning with OPS/STO |
 | 3 | WP-P0-AUTH-02A | AUTH-01 | 0B | planning with OPS-02 |
 | 4 | WP-P0-OPS-01 | CI-01 | 0B | planning with AUTH |
@@ -104,8 +104,8 @@ Hard dependencies are listed. After Gate 0A, AUTH/OPS/STO **planning** may overl
 - **Acceptance:** written exposure assessment; containment actions or explicit “not exposed” evidence without secret values
 
 ### WP-P0-CI-01 — CI restoration and bearer test harness
-- **Status:** Stage 1 plan authorized; implementation not authorized
-- **Plan:** [`wp/WP-P0-CI-01_STAGE1_PLAN.md`](wp/WP-P0-CI-01_STAGE1_PLAN.md) (R2). Returned for targeted amendments; Stage 2 not authorized.
+- **Status:** Stage 1 R2 cleared at `8cb2c0b`. Stage 2 implementation authorized in a separate PR. This documentation PR does not implement it. Gate 0A remains open until Stage 2 evidence exists.
+- **Plan:** [`wp/WP-P0-CI-01_STAGE1_PLAN.md`](wp/WP-P0-CI-01_STAGE1_PLAN.md) (R2, including the later rewrite-specific routes-manifest check).
 - **Requirements:** SF-TST-001, SF-GOV-001, SF-SEC-001
 - **Acceptance:** Gate 0A criteria in the Stage 1 plan
 
@@ -124,7 +124,7 @@ Hard dependencies are listed. After Gate 0A, AUTH/OPS/STO **planning** may overl
 ### WP-P0-OPS-01 — Private infrastructure, reproducible deployment, canonical origin
 - **Depends:** CI-01
 - **Requirements:** SF-SEC-003, SF-OPS-001
-- **Acceptance:** clean init and redeploy; private DB/Redis; authenticated DB; one HTTPS origin; SSH host verification; health checks fail the deploy; rollback verified
+- **Acceptance:** clean init and redeploy; private DB/Redis; authenticated DB; one HTTPS origin; SSH host verification; health checks fail the deploy; rollback verified. Selected production origin is `mystudyflow.app` after TAMU unblock and validation of certificates, API routing, OAuth callbacks, and TestFlight. Until then keep sslip.io and the TestFlight `mystudyflow.app` guard.
 
 ### WP-P0-OPS-02 — Stable secrets, separated keys, credential migration
 - **Depends:** OPS-01 preferred
@@ -139,7 +139,7 @@ Hard dependencies are listed. After Gate 0A, AUTH/OPS/STO **planning** may overl
 ### WP-P0-SEC-01 — Canvas authorization, credential security, outbound validation
 - **Depends:** AUTH-02A, OPS-02
 - **Requirements:** SF-CAN-001, SF-SEC-003
-- **Acceptance:** QR disabled unless authorized; cookie capture not expanded; HTTPS allowlist; no off-origin credential forwarding; AEAD migration plan
+- **Acceptance:** cookie capture and QR/`mobile_verify` stay as-is and unexpanded while TAMU authorization is unknown; if unauthorized, QR is disabled server-side; HTTPS allowlist; no off-origin credential forwarding; AEAD migration plan. Unresolved Canvas authorization remains a Gate 0C blocker.
 
 ### WP-P0-SEC-02 — Rate limiting, abuse prevention, browser/native security
 - **Depends:** CI-01, AUTH-01
@@ -150,7 +150,7 @@ Hard dependencies are listed. After Gate 0A, AUTH/OPS/STO **planning** may overl
 - **Depends:** CI-01
 - **Requirements:** SF-SEC-004, SF-AI-001, SF-AI-003
 - **Acceptance:** demonstrated filesystem/tool/network/tenant/cost boundaries, or Cursor disabled for untrusted uploads
-- **Proposed SFAI mapping:** SFAI-001 security boundaries and early usage ledger; SFAI-002 synthetic eval design only. No model training in this package.
+- **Approved SFAI mapping:** SFAI-001 security boundaries and early usage ledger; SFAI-002 synthetic eval design only. No model training in this package. Adoption of ADDENDUM_002 does not authorize AI-01 implementation.
 
 ### WP-P0-AUTH-03 — Secure session lifecycle
 - **Depends:** AUTH-01, AUTH-02A, OPS-02
@@ -187,7 +187,7 @@ Hard dependencies are listed. After Gate 0A, AUTH/OPS/STO **planning** may overl
 ### WP-P1-CAL-02 — NL alternatives, approval, scoped reschedule
 - **Depends:** CAL-01
 - **Requirements:** SF-CAL-001…005, SF-CAL-015, SF-PRD-002
-- **Proposed SFAI mapping:** SFAI-004/005 intent fixtures and narrow intent model. Not a dependency of CAL-01.
+- **Approved SFAI mapping:** SFAI-004/005 intent fixtures and narrow intent model. Not a dependency of CAL-01.
 
 ### WP-P1-LRN-01 — Initial learning methods
 - **Depends:** SF-02
@@ -216,7 +216,26 @@ Hard dependencies are listed. After Gate 0A, AUTH/OPS/STO **planning** may overl
 ### WP-P2-COM-01 — Billing, entitlements, usage accounting
 - **Depends:** Gate 0C, measured cost
 - **Requirements:** SF-COM-001, SF-AI-002
-- **Note:** prices remain hypotheses in ADDENDUM_001
+- **Note:** monthly `$4.99`/`$8.99`, annual `$39.99`/`$79.99`, permanent limited free tier with tight AI caps, and 14-day Complete trial are approved in ADDENDUM_001. Exact free-tier AI cap numbers remain unspecified. Billing implementation remains this package.
+
+## Approved SFAI requirements
+
+SFAI-001…012 are approved by OD-21 / ADDENDUM_002. They are not implemented. No SFAI work is authorized inside CI-01.
+
+| ID | Tracker attachment |
+| --- | --- |
+| SFAI-001 | WP-P0-AI-01 |
+| SFAI-002 | WP-P0-AI-01 design; synthetic data only |
+| SFAI-003 | after AI-01 boundaries |
+| SFAI-004 | WP-P1-CAL-02; does not block CAL-01 |
+| SFAI-005 | WP-P1-CAL-02 |
+| SFAI-006 | M2 events; WP-P2-INT-02B |
+| SFAI-007 | later search work; pgvector only if justified |
+| SFAI-008 | M2/M4 evidence; WP-P1-LRN-01 |
+| SFAI-009 | WP-P1-LRN-01 after eval |
+| SFAI-010 | WP-P1-LRN-01 |
+| SFAI-011 | after benchmarks |
+| SFAI-012 | starts with AI-01 usage ledger; billing remains M8 |
 
 ## Cross-cutting controls
 
