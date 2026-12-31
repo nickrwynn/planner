@@ -9,8 +9,8 @@
 
 | Command | Result |
 | --- | --- |
-| `python3 -m pytest -q` from `apps/api` | **168 passed** |
-| `python3 -m pytest -q tests/test_ai_isolation.py tests/test_ai_budgets.py tests/test_ai_eval_harness.py tests/test_ai_citations.py` | included in the 168 |
+| `python3 -m pytest -q` from `apps/api` | **171 passed** |
+| `python3 -m pytest -q tests/test_ai_isolation.py tests/test_ai_budgets.py tests/test_ai_eval_harness.py tests/test_ai_citations.py` | included in the 171 |
 
 Unexecuted: live Cursor isolation against a real agent process; production deploy; GitHub Actions on this SHA (recorded after CI reports). Do not treat those as passed.
 

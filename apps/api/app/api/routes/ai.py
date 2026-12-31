@@ -105,12 +105,13 @@ def _fail_reservation(
         total_tokens = getattr(llm, "total_tokens", None)
         input_tokens = getattr(llm, "input_tokens", None)
         output_tokens = getattr(llm, "output_tokens", None)
-    elif row.status == "reserved":
-        # Release the in-flight token hold when the provider never returned usage.
-        total_tokens = 0
-        input_tokens = 0
-        output_tokens = 0
+        if total_tokens is None and input_tokens is not None and output_tokens is not None:
+            total_tokens = input_tokens + output_tokens
+        if total_tokens is None:
+            # Provider omitted usage; keep the fail-closed reservation hold.
+            total_tokens = row.total_tokens
     else:
+        # Keep the hold when the adapter failed before usage could be attached.
         total_tokens = row.total_tokens
         input_tokens = row.input_tokens
         output_tokens = row.output_tokens
@@ -133,6 +134,13 @@ def _enforce_completed_or_fail(db: Session, reservation, llm, *, provider: str |
     if llm is None:
         return
     total_tokens = getattr(llm, "total_tokens", None)
+    input_tokens = getattr(llm, "input_tokens", None)
+    output_tokens = getattr(llm, "output_tokens", None)
+    if total_tokens is None and input_tokens is not None and output_tokens is not None:
+        total_tokens = input_tokens + output_tokens
+    if total_tokens is None and reservation is not None:
+        row = db.get(AIUsageLog, reservation.id) or reservation
+        total_tokens = row.total_tokens
     cost = estimate_cost_usd(total_tokens=total_tokens)
     try:
         enforce_completed_request_caps(total_tokens=total_tokens, cost_usd=cost)
@@ -165,6 +173,11 @@ def _record_ai_usage(
     total_tokens = getattr(llm, "total_tokens", None) if llm is not None else None
     input_tokens = getattr(llm, "input_tokens", None) if llm is not None else None
     output_tokens = getattr(llm, "output_tokens", None) if llm is not None else None
+    if total_tokens is None and input_tokens is not None and output_tokens is not None:
+        total_tokens = input_tokens + output_tokens
+    if total_tokens is None and reservation is not None:
+        held = db.get(AIUsageLog, reservation.id) or reservation
+        total_tokens = held.total_tokens
     cost = estimate_cost_usd(total_tokens=total_tokens)
     if reservation is not None and status == "ok":
         _enforce_completed_or_fail(db, reservation, llm, provider=provider, model_name=model_name)
@@ -206,12 +219,17 @@ def _record_ai_usage(
 def _record_usage_or_discard_artifact(db: Session, art, **kwargs) -> None:
     try:
         _record_ai_usage(db, **kwargs)
-    except HTTPException:
+    except Exception:
         if art is not None:
             row = db.get(StudyArtifact, art.id)
             if row is not None:
                 db.delete(row)
                 db.commit()
+        reservation = kwargs.get("reservation")
+        if reservation is not None:
+            held = db.get(AIUsageLog, reservation.id)
+            if held is not None and held.status == "reserved":
+                _fail_reservation(db, reservation, llm=kwargs.get("llm"))
         raise
 
 
@@ -376,6 +394,7 @@ def ask(payload: AskRequest, db: Session = Depends(get_db_from_request), user=De
     provider_failed = False
     if is_llm_configured() and (chunks or payload.allow_general_knowledge):
         reservation = _reserve_or_raise(db, user, endpoint="/ai/ask", capability="tutoring")
+        ctx = None
         try:
             with ai_request_context(
                 user_id=user.id,
@@ -383,15 +402,16 @@ def ask(payload: AskRequest, db: Session = Depends(get_db_from_request), user=De
                 endpoint="/ai/ask",
                 capability="tutoring",
                 untrusted_upload=bool(chunks),
-            ):
+            ) as ctx:
                 llm = chat_completion(system=system, user=user_prompt, grounding=grounding)
             answer = llm.content
             provider = getattr(llm, "provider", None) or "cursor"
             model_name = getattr(llm, "model_name", None) or os.getenv("CURSOR_MODEL", "auto")
         except HTTPException:
-            _fail_reservation(db, reservation, llm=llm)
+            _fail_reservation(db, reservation, llm=llm or getattr(ctx, "last_llm", None))
             raise
         except Exception as exc:
+            llm = llm or getattr(ctx, "last_llm", None)
             provider_failed = True
             provider = "cursor"
             model_name = os.getenv("CURSOR_MODEL", "auto")
@@ -539,20 +559,21 @@ def complete(payload: CompleteRequest, db: Session = Depends(get_db_from_request
     start = time.perf_counter()
     reservation = _reserve_or_raise(db, user, endpoint="/ai/complete", capability="complete")
     llm = None
+    ctx = None
     try:
         with ai_request_context(
             user_id=user.id, db=db, endpoint="/ai/complete", capability="complete"
-        ):
+        ) as ctx:
             llm = chat_completion(
                 system=_COMPLETE_SYSTEM,
                 user=payload.text,
                 grounding="general",
             )
     except HTTPException:
-        _fail_reservation(db, reservation, llm=llm)
+        _fail_reservation(db, reservation, llm=llm or getattr(ctx, "last_llm", None))
         raise
     except Exception:
-        _fail_reservation(db, reservation, provider="cursor", llm=llm)
+        _fail_reservation(db, reservation, provider="cursor", llm=llm or getattr(ctx, "last_llm", None))
         # Never surface a completion failure to the editor — just offer nothing.
         return CompleteResponse(completion="", provider=None)
 
@@ -596,10 +617,11 @@ def handwriting(payload: HandwritingRequest, db: Session = Depends(get_db_from_r
     start = time.perf_counter()
     reservation = _reserve_or_raise(db, user, endpoint="/ai/handwriting", capability="handwriting")
     llm = None
+    ctx = None
     try:
         with ai_request_context(
             user_id=user.id, db=db, endpoint="/ai/handwriting", capability="handwriting"
-        ):
+        ) as ctx:
             llm = recognize_handwriting(image_png_base64=payload.image_base64, mode=payload.mode)
         try:
             obj = parse_llm_json_object(llm.content)
@@ -638,7 +660,7 @@ def handwriting(payload: HandwritingRequest, db: Session = Depends(get_db_from_r
     except HTTPException:
         row = db.get(AIUsageLog, reservation.id) if reservation is not None else None
         if row is None or row.status == "reserved":
-            _fail_reservation(db, reservation, llm=llm)
+            _fail_reservation(db, reservation, llm=llm or getattr(ctx, "last_llm", None))
         raise
     except Exception as exc:
         try:
@@ -653,7 +675,7 @@ def handwriting(payload: HandwritingRequest, db: Session = Depends(get_db_from_r
             provider="cursor",
             model_name=os.getenv("CURSOR_MODEL", "auto"),
             reservation=reservation,
-            llm=llm,
+            llm=llm or getattr(ctx, "last_llm", None),
             capability="handwriting",
             metadata_json={"error": str(exc)[:400]},
         )

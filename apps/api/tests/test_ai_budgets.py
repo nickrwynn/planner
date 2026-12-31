@@ -271,3 +271,101 @@ def test_ask_ledger_failure_keeps_spent_tokens(client, db_session, monkeypatch):
         )
     usage = client.get("/ai/usage", headers=headers).json()
     assert usage["daily_tokens"] == 5
+
+
+def test_missing_provider_usage_keeps_token_hold(client, db_session, monkeypatch):
+    user = _mk_user(db_session, "missing-usage@test.dev")
+    headers = {"X-User-Id": str(user.id)}
+    monkeypatch.setattr("app.api.routes.ai.is_llm_configured", lambda: True)
+
+    class _NoUsage:
+        content = "answer without usage"
+        provider = "cursor"
+        model_name = "auto"
+        input_tokens = None
+        output_tokens = None
+        total_tokens = None
+
+    monkeypatch.setattr("app.api.routes.ai.chat_completion", lambda **kwargs: _NoUsage())
+    res = client.post(
+        "/ai/ask",
+        json={"message": "usage omitted", "allow_general_knowledge": True},
+        headers=headers,
+    )
+    assert res.status_code == 200
+    usage = client.get("/ai/usage", headers=headers).json()
+    assert usage["daily_tokens"] == get_settings().ai_max_tokens_per_request
+
+
+def test_adapter_error_keeps_provider_usage(client, db_session, monkeypatch):
+    user = _mk_user(db_session, "adapter-usage@test.dev")
+    headers = {"X-User-Id": str(user.id)}
+    monkeypatch.setattr("app.api.routes.ai.is_llm_configured", lambda: True)
+
+    def _boom(**kwargs):
+        from app.ai.context import get_ai_context
+
+        ctx = get_ai_context()
+        if ctx is not None:
+            ctx.last_llm = _Fake()
+        raise RuntimeError("Cursor agent returned an empty answer")
+
+    monkeypatch.setattr("app.api.routes.ai.chat_completion", _boom)
+    res = client.post(
+        "/ai/ask",
+        json={"message": "empty", "allow_general_knowledge": True},
+        headers=headers,
+    )
+    assert res.status_code == 200
+    usage = client.get("/ai/usage", headers=headers).json()
+    assert usage["daily_tokens"] == 5
+
+
+def test_artifact_ledger_error_discards_artifact_and_closes_reservation(client, db_session, monkeypatch):
+    user = _mk_user(db_session, "artifact-ledger@test.dev")
+    headers = {"X-User-Id": str(user.id)}
+    monkeypatch.setattr("app.api.routes.ai.is_llm_configured", lambda: True)
+
+    def _generate(db, **kwargs):
+        from app.ai.context import get_ai_context
+        from app.models.study_artifact import StudyArtifact
+
+        art = StudyArtifact(
+            user_id=kwargs["user_id"],
+            artifact_type="summary",
+            title="Ledger fail",
+            content_json={"sections": []},
+        )
+        db.add(art)
+        db.commit()
+        db.refresh(art)
+        ctx = get_ai_context()
+        if ctx is not None:
+            ctx.last_llm = _Fake()
+        return art
+
+    def _boom(*args, **kwargs):
+        raise RuntimeError("ledger write failed")
+
+    monkeypatch.setattr("app.api.routes.ai.generate_summary", _generate)
+    monkeypatch.setattr("app.api.routes.ai._record_ai_usage", _boom)
+    course = client.post("/courses", json={"name": "Ledger Course"}, headers=headers).json()
+    resource = client.post(
+        "/resources",
+        json={"title": "Notes", "course_id": course["id"], "resource_type": "note"},
+        headers=headers,
+    ).json()
+    with pytest.raises(RuntimeError, match="ledger write failed"):
+        client.post(
+            "/ai/summaries",
+            json={"resource_ids": [resource["id"]], "title": "Ledger fail"},
+            headers=headers,
+        )
+    assert client.get("/ai/artifacts", headers=headers).json() == []
+    from app.models.ai_usage_log import AIUsageLog
+
+    rows = db_session.query(AIUsageLog).filter(AIUsageLog.user_id == user.id).all()
+    assert rows
+    assert all(row.status != "reserved" for row in rows)
+    usage = client.get("/ai/usage", headers=headers).json()
+    assert usage["daily_tokens"] == 5

@@ -67,11 +67,27 @@ def _usage_from_result(result) -> tuple[int | None, int | None, int | None, int 
     duration = getattr(result, "duration_ms", None)
     if usage is None:
         return None, None, None, duration
-    return (
-        getattr(usage, "input_tokens", None),
-        getattr(usage, "output_tokens", None),
-        getattr(usage, "total_tokens", None),
-        duration,
+    input_tokens = getattr(usage, "input_tokens", None)
+    output_tokens = getattr(usage, "output_tokens", None)
+    total_tokens = getattr(usage, "total_tokens", None)
+    if total_tokens is None and input_tokens is not None and output_tokens is not None:
+        total_tokens = input_tokens + output_tokens
+    return (input_tokens, output_tokens, total_tokens, duration)
+
+
+def _remember_provider_usage(result) -> None:
+    inp, out, total, duration = _usage_from_result(result)
+    ctx = get_ai_context()
+    if ctx is None:
+        return
+    ctx.last_llm = LLMResult(
+        content="",
+        provider="cursor",
+        model_name=_cursor_model_id(),
+        input_tokens=inp,
+        output_tokens=out,
+        total_tokens=total,
+        duration_ms=duration,
     )
 
 
@@ -151,6 +167,7 @@ def chat_completion(
     )
 
     result = _run_cursor_prompt(prompt, api_key=api_key, model=model)
+    _remember_provider_usage(result)
     content = _extract_result_text(result)
     if not content:
         raise RuntimeError("Cursor agent returned an empty answer")
@@ -205,6 +222,7 @@ def recognize_handwriting(*, image_png_base64: str, mode: str = "text") -> LLMRe
         images=[SDKImage.data_image(raw, "image/png")],
     )
     result = _run_cursor_prompt(message, api_key=api_key)
+    _remember_provider_usage(result)
     content = _extract_result_text(result)
     if not content:
         raise RuntimeError("Cursor agent returned empty handwriting recognition")
