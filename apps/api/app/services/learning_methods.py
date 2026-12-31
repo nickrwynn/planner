@@ -95,7 +95,7 @@ def score_summary_rubric(*, source_text: str, student_text: str) -> dict:
         + RUBRIC_WEIGHTS["misconceptions"] * (1.0 - misconceptions)
         + RUBRIC_WEIGHTS["clarity"] * clarity
     )
-    if verbatim_penalty > 0:
+    if copied_source:
         # Token overlap rewards copies. Keep a detected copy below a paraphrased summary.
         score = min(score, 0.45)
     if verbatim_penalty >= 0.15:

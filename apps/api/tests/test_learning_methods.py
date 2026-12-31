@@ -75,6 +75,22 @@ def test_copied_summary_is_penalized(client):
     assert paraphrased["verbatim_penalty"] == 0
 
 
+def test_close_restatement_is_not_capped_as_a_copy(client):
+    source = "Linear independence means no vector is a combination of the others."
+    restatement = client.post(
+        "/study-flows/score",
+        json={
+            "source_text": source,
+            "student_text": "Linear independence means no vector is a combination of the other vectors.",
+        },
+    ).json()
+    copied = client.post("/study-flows/score", json={"source_text": source, "student_text": source}).json()
+    assert restatement["verbatim_penalty"] > 0
+    assert restatement["score"] > 0.45
+    assert copied["score"] <= 0.45
+    assert restatement["score"] > copied["score"]
+
+
 def test_relationship_markers_need_source_overlap(client):
     res = client.post(
         "/study-flows/score",
