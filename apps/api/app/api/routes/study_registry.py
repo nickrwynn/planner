@@ -65,6 +65,7 @@ def list_study_templates(db: Session = Depends(get_db_from_request), user=Depend
             "subject_family": t.subject_family,
             "is_default": t.is_default,
             "user_id": str(t.user_id) if t.user_id else None,
+            "source_template_id": str(t.source_template_id) if t.source_template_id else None,
             "version": t.current_version,
         }
         for t in registry.list_templates(db, user=user)
@@ -227,6 +228,8 @@ def skip_execution_stage(
         "id": str(run.id),
         "stage_states": run.stage_states_json,
         "current_stage_key": run.current_stage_key,
+        "status": run.status,
+        "completed_at": run.completed_at.isoformat() if run.completed_at else None,
     }
 
 

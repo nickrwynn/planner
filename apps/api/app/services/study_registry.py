@@ -356,7 +356,7 @@ def save_template_version(
                 select(StudyFlowTemplate)
                 .where(
                     StudyFlowTemplate.user_id == user.id,
-                    StudyFlowTemplate.subject_family == template.subject_family,
+                    StudyFlowTemplate.source_template_id == template.id,
                     StudyFlowTemplate.is_default.is_(False),
                 )
                 .order_by(StudyFlowTemplate.updated_at.desc())
@@ -380,6 +380,7 @@ def save_template_version(
                 subject_family=template.subject_family,
                 is_default=False,
                 current_version=1,
+                source_template_id=template.id,
             )
             db.add(template)
             db.flush()
@@ -522,6 +523,9 @@ def skip_stage(db: Session, *, user: User, execution_id: UUID, stage_key: str) -
         if next_key:
             run.current_stage_key = next_key
             run.current_method_index = 0
+    if all((states.get(key) in {"skipped", "completed"}) for key, _ in STAGES):
+        run.status = "completed"
+        run.completed_at = datetime.now(UTC)
     db.add(run)
     db.commit()
     db.refresh(run)

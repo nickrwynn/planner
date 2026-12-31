@@ -29,6 +29,9 @@ class StudyFlowTemplate(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     subject_family: Mapped[str] = mapped_column(String(60), nullable=False, default="general")
     is_default: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     current_version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    source_template_id: Mapped[UUID | None] = mapped_column(
+        ForeignKey("studyflow_templates.id", ondelete="SET NULL"), index=True, nullable=True
+    )
 
 
 class StudyFlowTemplateVersion(Base, UUIDPrimaryKeyMixin, TimestampMixin):

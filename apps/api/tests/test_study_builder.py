@@ -109,6 +109,48 @@ def test_saving_default_twice_reuses_user_template(client):
     assert second["version"] == first["version"] + 1
     listed = [t for t in client.get("/study-templates").json() if t["subject_family"] == "general" and t["user_id"]]
     assert len(listed) == 1
+    assert listed[0]["source_template_id"] == general["id"]
+
+
+def test_saving_default_does_not_overwrite_legacy_import(client):
+    imported = client.post(
+        "/study-templates/import-legacy",
+        json={"name": "Legacy import", "steps": [{"action": "comment"}, {"action": "quiz"}]},
+    ).json()
+    general = [
+        t
+        for t in client.get("/study-templates").json()
+        if t["subject_family"] == "general" and t["is_default"]
+    ][0]
+    detail = client.get(f"/study-templates/{general['id']}").json()
+    stages = [{"key": stage["key"], "methods": stage["methods"]} for stage in detail["stages"]]
+    saved = client.put(f"/study-templates/{general['id']}", json={"name": "My general", "stages": stages}).json()
+    assert saved["id"] != imported["id"]
+    kept = client.get(f"/study-templates/{imported['id']}").json()
+    assert kept["name"] == "Legacy import"
+    methods = [m["method_id"] for stage in kept["stages"] for m in stage["methods"]]
+    assert "ask" in methods
+    assert "quiz" in methods
+
+
+def test_skipping_last_stage_completes_execution(client):
+    general = _general_template(client)
+    started = client.post("/study-executions", json={"template_id": general["id"]}).json()
+    last = None
+    for stage in (
+        "orientation",
+        "acquisition",
+        "comprehension",
+        "application",
+        "consolidation",
+        "retention_transfer",
+    ):
+        last = client.post(f"/study-executions/{started['id']}/skip-stage", json={"stage_key": stage})
+        assert last.status_code == 200
+        assert last.json()["stage_states"][stage] == "skipped"
+    assert last is not None
+    assert last.json()["status"] == "completed"
+    assert last.json()["completed_at"]
 
 
 def test_nl_template_proposal_is_not_saved(client):

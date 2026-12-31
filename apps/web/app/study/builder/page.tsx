@@ -6,13 +6,23 @@ import { apiGet, apiPut, toErrorMessage } from "../../../lib/api";
 
 type Method = { method_id: string; method_version?: number; enabled?: boolean };
 type Stage = { key: string; label: string; methods: Method[] };
-type Template = { id: string; name: string; subject_family: string; user_id?: string | null; is_default?: boolean };
+type Template = {
+  id: string;
+  name: string;
+  subject_family: string;
+  user_id?: string | null;
+  is_default?: boolean;
+  source_template_id?: string | null;
+};
 type Detail = { id: string; name: string; version: number; stages: Stage[] };
 
 function pickBuilderTemplate(templates: Template[]): Template | undefined {
-  const ownedGeneral = templates.find((t) => t.subject_family === "general" && t.user_id);
-  if (ownedGeneral) return ownedGeneral;
-  return templates.find((t) => t.subject_family === "general" && t.is_default) || templates[0];
+  const generalDefault = templates.find((t) => t.subject_family === "general" && t.is_default);
+  const ownedCopy = templates.find(
+    (t) => t.subject_family === "general" && t.user_id && t.source_template_id === generalDefault?.id
+  );
+  if (ownedCopy) return ownedCopy;
+  return generalDefault || templates[0];
 }
 
 export default function StudyBuilderPage() {
@@ -33,7 +43,7 @@ export default function StudyBuilderPage() {
   }, []);
 
   function move(stageKey: string, index: number, delta: number) {
-    if (!detail) return;
+    if (!detail || saving) return;
     const stages = detail.stages.map((stage) => {
       if (stage.key !== stageKey) return stage;
       const methods = [...stage.methods];
@@ -47,7 +57,7 @@ export default function StudyBuilderPage() {
   }
 
   function addQuiz(stageKey: string) {
-    if (!detail) return;
+    if (!detail || saving) return;
     setDetail({
       ...detail,
       stages: detail.stages.map((stage) =>
@@ -60,14 +70,21 @@ export default function StudyBuilderPage() {
 
   async function save() {
     if (!detail || saving) return;
+    const snapshot = detail;
     setSaving(true);
     setError(null);
     try {
-      const saved = await apiPut<Detail>(`/study-templates/${detail.id}`, {
-        name: detail.name,
-        stages: detail.stages,
+      const saved = await apiPut<Detail>(`/study-templates/${snapshot.id}`, {
+        name: snapshot.name,
+        stages: snapshot.stages,
       });
-      setDetail(saved);
+      setDetail((current) => {
+        if (!current) return saved;
+        const unchanged =
+          current.name === snapshot.name && JSON.stringify(current.stages) === JSON.stringify(snapshot.stages);
+        if (unchanged) return saved;
+        return { ...current, id: saved.id, version: saved.version };
+      });
     } catch (e) {
       setError(toErrorMessage(e));
     } finally {
@@ -91,16 +108,26 @@ export default function StudyBuilderPage() {
               {stage.methods.map((method, idx) => (
                 <li key={`${method.method_id}-${idx}`}>
                   {method.method_id}{" "}
-                  <button type="button" onClick={() => move(stage.key, idx, -1)} aria-label={`Move ${method.method_id} up`}>
+                  <button
+                    type="button"
+                    onClick={() => move(stage.key, idx, -1)}
+                    aria-label={`Move ${method.method_id} up`}
+                    disabled={saving}
+                  >
                     Up
                   </button>
-                  <button type="button" onClick={() => move(stage.key, idx, 1)} aria-label={`Move ${method.method_id} down`}>
+                  <button
+                    type="button"
+                    onClick={() => move(stage.key, idx, 1)}
+                    aria-label={`Move ${method.method_id} down`}
+                    disabled={saving}
+                  >
                     Down
                   </button>
                 </li>
               ))}
             </ul>
-            <button type="button" onClick={() => addQuiz(stage.key)}>
+            <button type="button" onClick={() => addQuiz(stage.key)} disabled={saving}>
               Add quiz
             </button>
           </section>
