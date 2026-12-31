@@ -55,23 +55,39 @@ def _is_studyflow_task(task: Task) -> bool:
     return _task_kind(task) == "studyflow" or logistics.get("studyflow") is True
 
 
-def _live_step_key(run: StudyFlowRun) -> str:
+def _excerpt_step_key(excerpt: dict) -> str | None:
+    steps = excerpt.get("steps") or []
+    index = excerpt.get("cursor_step_index")
+    # Finishing the last step sets the cursor to len(steps). That excerpt is done.
+    if isinstance(index, int) and steps and index >= len(steps):
+        return None
+    if isinstance(index, int) and 0 <= index < len(steps) and isinstance(steps[index], dict):
+        action = str(steps[index].get("action") or "")
+        mapped = ACTION_TO_STEP.get(action)
+        if mapped:
+            return mapped
+    if steps:
+        return "highlight_ask"
+    return "read"
+
+
+def _live_step_key(run: StudyFlowRun) -> str | None:
     progress = run.progress_json or {}
-    excerpts = progress.get("excerpts") or []
+    excerpts = [item for item in (progress.get("excerpts") or []) if isinstance(item, dict)]
     active_id = progress.get("active_excerpt_id")
-    active = next((item for item in excerpts if isinstance(item, dict) and item.get("id") == active_id), None)
-    if active is None and excerpts and isinstance(excerpts[0], dict):
+    active = next((item for item in excerpts if item.get("id") == active_id), None)
+    if active is None and excerpts:
         active = excerpts[-1]
     if isinstance(active, dict):
-        steps = active.get("steps") or []
-        index = active.get("cursor_step_index")
-        if isinstance(index, int) and 0 <= index < len(steps) and isinstance(steps[index], dict):
-            action = str(steps[index].get("action") or "")
-            mapped = ACTION_TO_STEP.get(action)
-            if mapped:
-                return mapped
-        if steps:
-            return "highlight_ask"
+        key = _excerpt_step_key(active)
+        if key:
+            return key
+        start = excerpts.index(active) + 1 if active in excerpts else 0
+        for item in excerpts[start:]:
+            nxt = _excerpt_step_key(item)
+            if nxt:
+                return nxt
+        return None
     return run.current_step_key or "read"
 
 
@@ -123,6 +139,8 @@ def learning_demand(db: Session, *, user: User, mastery_aware: bool = False) -> 
         if any(_studyflow_task_covers_run(task, run, flow) for task in work_tasks):
             continue
         step_key = _live_step_key(run)
+        if not step_key:
+            continue
         items.append(
             {
                 "kind": "studyflow_run",
