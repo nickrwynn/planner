@@ -66,7 +66,7 @@ Existing `test_register_claims_seed_user_without_password` was preserved.
 
 ## CI
 
-GitHub Actions on this candidate are recorded after the PR run. Baseline `main` CI remains red until `WP-P0-CI-01` lands (`api_tests` import path and Playwright install). AUTH-01 does not change that harness. Merge waits for CI-01 on `main` and green required checks.
+After rebase onto `a4c17f4`, `api_tests` collected 151 tests and failed the CI-01 assertion that expected 145. AUTH-01 adds 6 `/auth/me` and session-recovery API tests, so the collection and pass-count assertions are updated to 151. Existing tests are preserved. Dev and bearer Playwright discovery counts stay 79 and 6.
 
 ## Migrations
 
