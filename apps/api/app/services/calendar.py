@@ -123,6 +123,7 @@ def snapshot_calendar(db: Session, *, user: User, reason: str) -> ScheduleSnapsh
     state = get_or_create_state(db, user=user)
     blocks = list_blocks(db, user=user)
     deps = list(db.execute(select(TaskDependency).where(TaskDependency.user_id == user.id)).scalars())
+    tasks = list(db.execute(select(Task).where(Task.user_id == user.id)).scalars())
     snap = ScheduleSnapshot(
         user_id=user.id,
         calendar_version=state.calendar_version,
@@ -140,6 +141,14 @@ def snapshot_calendar(db: Session, *, user: User, reason: str) -> ScheduleSnapsh
                     "successor_task_id": str(d.successor_task_id),
                 }
                 for d in deps
+            ],
+            "tasks": [
+                {
+                    "id": str(task.id),
+                    "estimated_minutes": task.estimated_minutes,
+                    "from_intent": bool((task.logistics_json or {}).get("from_intent")),
+                }
+                for task in tasks
             ],
         },
     )
@@ -557,6 +566,7 @@ def approve_proposal(db: Session, *, user: User, proposal: ScheduleProposal, exp
                 commit=False,
             )
             id_map = applied.get("task_id_map") or {}
+            _persist_duration_targets(db, user=user, pending=pending_intent)
         existing_sessions = [b for b in list_blocks(db, user=user) if b.kind == "work_session"]
         existing_by_id = {str(b.id): b for b in existing_sessions}
         kept_ids = {str(s.get("block_id")) for s in sessions if s.get("block_id")}
@@ -706,6 +716,16 @@ def restore_snapshot(
                     successor_task_id=UUID(dep["successor_task_id"]),
                 )
             )
+        if "tasks" in payload:
+            snap_tasks = {item["id"]: item for item in payload.get("tasks") or []}
+            for task in list(db.execute(select(Task).where(Task.user_id == user.id)).scalars()):
+                stored = snap_tasks.get(str(task.id))
+                if stored is None:
+                    if (task.logistics_json or {}).get("from_intent"):
+                        db.delete(task)
+                    continue
+                task.estimated_minutes = stored.get("estimated_minutes")
+                db.add(task)
         bump_version(db, user=user, reason="restore", detail={"snapshot_id": str(snapshot.id)}, commit=False)
         if commit:
             db.commit()
@@ -747,8 +767,14 @@ def _title_mentioned(title: str, text: str) -> bool:
     return re.search(rf"(?<!\w){re.escape(cleaned)}(?!\w)", text) is not None
 
 
+def _duration_clause(text: str) -> str:
+    parts = [part.strip() for part in re.split(r"(?<=[.!?])\s+", text) if part.strip()]
+    matched = [part for part in parts if "twice as long" in part]
+    return " ".join(matched) if matched else text
+
+
 def _duration_target_ids(problem: SchedulingProblem, pending: dict) -> set[str]:
-    text = str(pending.get("text") or "").lower()
+    text = _duration_clause(str(pending.get("text") or "").lower())
     named = [task for task in problem.tasks if _title_mentioned(task.title or "", text)]
     if named:
         longest = max(len((task.title or "").strip()) for task in named)
@@ -765,6 +791,22 @@ def _duration_target_ids(problem: SchedulingProblem, pending: dict) -> set[str]:
     if len(problem.tasks) == 1:
         return {problem.tasks[0].task_id}
     return set()
+
+
+def _persist_duration_targets(db: Session, *, user: User, pending: dict) -> None:
+    multiplier = float(pending.get("duration_multiplier") or 1.0)
+    if multiplier == 1.0:
+        return
+    for task_id in pending.get("duration_target_ids") or []:
+        try:
+            parsed = UUID(str(task_id))
+        except ValueError:
+            continue
+        task = db.execute(select(Task).where(Task.id == parsed, Task.user_id == user.id)).scalar_one_or_none()
+        if task is None or task.estimated_minutes is None:
+            continue
+        task.estimated_minutes = max(1, int(round(task.estimated_minutes * multiplier)))
+        db.add(task)
 
 
 def _apply_parsed_scope(req: AlternativesRequest, scope: str | None, tz_name: str) -> AlternativesRequest:
@@ -805,6 +847,8 @@ def apply_pending_intent_to_problem(problem: SchedulingProblem, pending: dict, *
     # Target existing work before newly parsed tasks from the same sentence.
     if multiplier != 1.0:
         targets = _duration_target_ids(problem, pending)
+        pending["duration_multiplier"] = multiplier
+        pending["duration_target_ids"] = sorted(targets)
         for task in problem.tasks:
             if task.task_id in targets:
                 task.remaining_minutes = max(1, int(round(task.remaining_minutes * multiplier)))

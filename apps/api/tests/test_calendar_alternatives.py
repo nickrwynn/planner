@@ -345,6 +345,104 @@ def test_failed_approval_rolls_back_intent_writes(client, monkeypatch):
     assert client.get(f"/calendar/proposals/{proposal_id}").json()["status"] == "draft"
 
 
+def test_duration_clause_ignores_titles_in_other_sentences(client):
+    client.post("/tasks", json={"title": "Essay", "estimated_minutes": 60, "task_type": "assignment"})
+    client.post("/tasks", json={"title": "Lab report", "estimated_minutes": 60, "task_type": "other"})
+    res = client.post(
+        "/calendar/alternatives",
+        json={
+            "horizon_start": "2026-04-06T08:00:00+00:00",
+            "horizon_end": "2026-04-08T20:00:00+00:00",
+            "text": "My assignment is taking twice as long as expected. Lab report is due Friday.",
+            "scope": "week",
+        },
+    )
+    assert res.status_code == 200
+    body = res.json()
+    assert body["count"] >= 1
+    minutes = _session_minutes(body["alternatives"])
+    assert minutes.get("Essay", 0) >= 120
+    assert minutes.get("Lab report", 0) <= 60
+
+
+def test_duration_clause_does_not_double_unrelated_assignment_title(client):
+    client.post("/tasks", json={"title": "Essay", "estimated_minutes": 60, "task_type": "assignment"})
+    client.post("/tasks", json={"title": "Lab report", "estimated_minutes": 60, "task_type": "assignment"})
+    res = client.post(
+        "/calendar/alternatives",
+        json={
+            "horizon_start": "2026-04-06T08:00:00+00:00",
+            "horizon_end": "2026-04-08T20:00:00+00:00",
+            "text": "My assignment is taking twice as long as expected. Lab report is due Friday.",
+            "scope": "week",
+        },
+    )
+    assert res.status_code == 200
+    body = res.json()
+    assert body["count"] >= 1
+    minutes = _session_minutes(body["alternatives"])
+    assert minutes.get("Lab report", 0) <= 60
+    assert minutes.get("Essay", 0) <= 60
+
+
+def test_approved_duration_change_survives_replan(client):
+    task = client.post(
+        "/tasks", json={"title": "Essay", "estimated_minutes": 60, "task_type": "assignment"}
+    ).json()
+    res = client.post(
+        "/calendar/alternatives",
+        json={
+            "horizon_start": "2026-04-06T08:00:00+00:00",
+            "horizon_end": "2026-04-08T20:00:00+00:00",
+            "text": "My assignment is taking twice as long as expected.",
+            "scope": "week",
+        },
+    )
+    assert res.status_code == 200
+    proposal_id = res.json()["alternatives"][0]["id"]
+    approved = client.post(f"/calendar/proposals/{proposal_id}/approve")
+    assert approved.status_code == 200
+    saved = client.get(f"/tasks/{task['id']}").json()
+    assert saved["estimated_minutes"] == 120
+    replanned = client.post(
+        "/calendar/solve",
+        json={
+            "horizon_start": "2026-04-06T08:00:00+00:00",
+            "horizon_end": "2026-04-08T20:00:00+00:00",
+            "scope": "week",
+        },
+    )
+    assert replanned.status_code == 200
+    minutes = 0
+    for session in (replanned.json().get("payload") or {}).get("sessions") or []:
+        if session.get("task_id") == task["id"]:
+            minutes += int(
+                (datetime.fromisoformat(session["end"]) - datetime.fromisoformat(session["start"])).total_seconds() // 60
+            )
+    assert minutes >= 120
+
+
+def test_undo_removes_approved_intent_tasks(client):
+    res = client.post(
+        "/calendar/alternatives",
+        json={
+            "horizon_start": "2026-04-06T12:00:00+00:00",
+            "horizon_end": "2026-04-08T12:00:00+00:00",
+            "text": "I want to study programming six hours per week.",
+            "scope": "week",
+        },
+    )
+    assert res.status_code == 200
+    proposal_id = res.json()["alternatives"][0]["id"]
+    approved = client.post(f"/calendar/proposals/{proposal_id}/approve")
+    assert approved.status_code == 200
+    assert "Study programming" in {task["title"] for task in client.get("/tasks").json()}
+    undone = client.post("/calendar/undo")
+    assert undone.status_code == 200
+    assert "Study programming" not in {task["title"] for task in client.get("/tasks").json()}
+    assert not any(block["kind"] == "work_session" for block in client.get("/calendar/blocks").json())
+
+
 def test_reschedule_scope_required(client):
     res = client.post(
         "/calendar/reschedule",
