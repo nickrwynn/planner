@@ -4,6 +4,7 @@ from datetime import datetime, timezone
 from uuid import UUID
 
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.learning.effectiveness import method_effectiveness
@@ -90,9 +91,18 @@ def list_edges(db: Session, *, user: User) -> list[KgEdge]:
     return list(db.execute(select(KgEdge).where(KgEdge.user_id == user.id)).scalars())
 
 
+def _as_utc(value: datetime) -> datetime:
+    if value.tzinfo is None:
+        return value.replace(tzinfo=timezone.utc)
+    return value.astimezone(timezone.utc)
+
+
 def record_event(db: Session, *, user: User, data: LearningEventCreate) -> LearningEvent:
     if data.concept_id and not get_node(db, user=user, node_id=data.concept_id):
         raise ValueError("concept not found")
+    occurred_at = _as_utc(data.occurred_at or datetime.now(timezone.utc))
+    if occurred_at > datetime.now(timezone.utc):
+        raise ValueError("occurred_at cannot be in the future")
     event = LearningEvent(
         user_id=user.id,
         concept_id=data.concept_id,
@@ -103,17 +113,18 @@ def record_event(db: Session, *, user: User, data: LearningEventCreate) -> Learn
         active_seconds=data.active_seconds,
         evidence_json=data.evidence_json,
         provenance=data.provenance,
-        occurred_at=data.occurred_at or datetime.now(timezone.utc),
+        occurred_at=occurred_at,
     )
     db.add(event)
+    db.flush()
+    if data.concept_id:
+        rebuild_state(db, user=user, concept_id=data.concept_id, commit=False)
     db.commit()
     db.refresh(event)
-    if data.concept_id:
-        rebuild_state(db, user=user, concept_id=data.concept_id)
     return event
 
 
-def rebuild_state(db: Session, *, user: User, concept_id: UUID) -> LearnerState:
+def rebuild_state(db: Session, *, user: User, concept_id: UUID, commit: bool = True) -> LearnerState:
     node = get_node(db, user=user, concept_id=concept_id) if False else get_node(db, user=user, node_id=concept_id)
     events = list(
         db.execute(
@@ -147,11 +158,11 @@ def rebuild_state(db: Session, *, user: User, concept_id: UUID) -> LearnerState:
         etype = str(event.event_type or "")
         if outcome in {"skipped", "abandoned", "incomplete"} or etype in {"activity_skipped", "activity_abandoned"}:
             continue
-        success = outcome in {"passed", "success", "completed_independent"} or etype in {
-            "assessment_passed",
-            "concept_demonstrated",
-        }
         failed = outcome == "failed" or etype == "assessment_failed"
+        success = (not failed) and (
+            outcome in {"passed", "success", "completed_independent"}
+            or etype in {"assessment_passed", "concept_demonstrated"}
+        )
         if success:
             successes += 1
             last_success = event.occurred_at
@@ -181,8 +192,17 @@ def rebuild_state(db: Session, *, user: User, concept_id: UUID) -> LearnerState:
     state.dimensions_json = mastery["dimensions"]
     state.explanation = mastery["explanation"]
     db.add(state)
-    db.commit()
-    db.refresh(state)
+    try:
+        if commit:
+            db.commit()
+            db.refresh(state)
+        else:
+            db.flush()
+    except IntegrityError:
+        db.rollback()
+        if not commit:
+            raise
+        return rebuild_state(db, user=user, concept_id=concept_id, commit=True)
     return state
 
 
