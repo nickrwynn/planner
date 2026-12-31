@@ -15,6 +15,24 @@ libpq_url() {
   printf '%s' "$url"
 }
 
+compose_db_host() {
+  local url
+  url="$(libpq_url "${DATABASE_URL:-}")"
+  [[ "$url" == *"@postgres:"* || "$url" == *"@postgres/"* || "$url" == *"@postgres" ]]
+}
+
+compose_cmd() {
+  compose=(docker compose --env-file "$ROOT/.env")
+  if [ ! -f "$ROOT/.env" ]; then
+    compose=(docker compose --env-file "$ROOT/env.example")
+  fi
+  if [ -f "$ROOT/docker-compose.prod.yml" ] && [ "${APP_RUNTIME_PROFILE:-}" = "prod" ]; then
+    compose+=(-f "$ROOT/docker-compose.yml" -f "$ROOT/docker-compose.prod.yml")
+  else
+    compose+=(-f "$ROOT/docker-compose.yml")
+  fi
+}
+
 mkdir -p "$DEST"
 if [ -d "$UPLOADS" ]; then
   tar -C "$UPLOADS" -czf "$DEST/uploads.tar.gz" .
@@ -24,19 +42,13 @@ fi
 
 if [ "$FILES_ONLY" != "1" ]; then
   dumped=0
-  if command -v pg_dump >/dev/null 2>&1 && [ -n "${DATABASE_URL:-}" ]; then
-    pg_dump "$(libpq_url "$DATABASE_URL")" > "$DEST/postgres.sql"
-    dumped=1
-  elif command -v docker >/dev/null 2>&1; then
-    compose=(docker compose --env-file "$ROOT/.env")
-    if [ ! -f "$ROOT/.env" ]; then
-      compose=(docker compose --env-file "$ROOT/env.example")
+  if command -v pg_dump >/dev/null 2>&1 && [ -n "${DATABASE_URL:-}" ] && ! compose_db_host; then
+    if pg_dump "$(libpq_url "$DATABASE_URL")" > "$DEST/postgres.sql"; then
+      dumped=1
     fi
-    if [ -f "$ROOT/docker-compose.prod.yml" ] && [ "${APP_RUNTIME_PROFILE:-}" = "prod" ]; then
-      compose+=(-f "$ROOT/docker-compose.yml" -f "$ROOT/docker-compose.prod.yml")
-    else
-      compose+=(-f "$ROOT/docker-compose.yml")
-    fi
+  fi
+  if [ "$dumped" -ne 1 ] && command -v docker >/dev/null 2>&1; then
+    compose_cmd
     "${compose[@]}" exec -T postgres pg_dump -U "${POSTGRES_USER:-planner}" "${POSTGRES_DB:-planner}" > "$DEST/postgres.sql"
     dumped=1
   fi

@@ -116,24 +116,25 @@ def index_resource(
     resource.chunking_version = "char-v1"
     source_path = resource.storage_path
     materialized_tmp = None
-    if resource.storage_path and str(resource.storage_path).startswith("s3://"):
-        try:
-            source_path = materialize_storage_path(get_settings(), resource.storage_path)
-            materialized_tmp = source_path
-        except Exception:
-            source_path = resource.storage_path
-    if source_path and Path(source_path).exists():
-        try:
-            resource.content_sha256 = hashlib.sha256(Path(source_path).read_bytes()).hexdigest()
-        except Exception:
-            pass
-    elif resource.storage_path and str(resource.storage_path).startswith("s3://"):
-        try:
-            resource.content_sha256 = hashlib.sha256(read_storage_bytes(get_settings(), resource.storage_path)).hexdigest()
-        except Exception:
-            pass
 
     try:
+        if resource.storage_path and str(resource.storage_path).startswith("s3://"):
+            try:
+                source_path = materialize_storage_path(get_settings(), resource.storage_path)
+            except Exception as exc:
+                raise RuntimeError(f"cannot read storage object: {exc}") from exc
+            materialized_tmp = source_path
+        if source_path and Path(source_path).exists():
+            try:
+                resource.content_sha256 = hashlib.sha256(Path(source_path).read_bytes()).hexdigest()
+            except Exception:
+                pass
+        elif resource.storage_path and str(resource.storage_path).startswith("s3://"):
+            try:
+                resource.content_sha256 = hashlib.sha256(read_storage_bytes(get_settings(), resource.storage_path)).hexdigest()
+            except Exception:
+                pass
+
         resource.parse_status = "parsing"
         transition_resource_lifecycle(
             resource,

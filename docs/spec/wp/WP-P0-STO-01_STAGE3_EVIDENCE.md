@@ -14,10 +14,10 @@ python3 -m pytest -q tests/test_storage_s3.py tests/test_backup_restore.py tests
 
 ```text
 python3 -m pytest -q
-166 passed
+171 passed
 ```
 
-Local file restore drill: `test_local_file_backup_restore_drill` wrote `restore-me`, backed up uploads, deleted the file, restored, and read the original bytes.
+Local file restore drill: `test_local_file_backup_restore_drill` wrote `restore-me`, backed up uploads, deleted the file, restored, and read the original bytes. Restore now resets an existing schema, replaces the upload tree, and leaves files unchanged if the database restore fails. Host `pg_dump`/`psql` fall back to Compose when `DATABASE_URL` points at the `postgres` service hostname.
 
 S3: stubbed boto3 client put/get/delete round trip, plus `GET /resources/{id}/content` for an `s3://` path returning object bytes. Live AWS S3 was not called.
 

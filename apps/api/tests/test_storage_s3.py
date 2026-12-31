@@ -74,6 +74,41 @@ def test_s3_content_route_returns_object_bytes(client, db_session, monkeypatch):
     assert "filename*=UTF-8''" in res.headers.get("content-disposition", "")
 
 
+def test_s3_materialize_failure_fails_indexing(db_session, monkeypatch):
+    from app.indexing.pipeline import index_resource
+    from app.models.resource import Resource
+    from app.models.user import User
+
+    user = User(email="s3-index@test.dev", name="S3Index")
+    db_session.add(user)
+    db_session.commit()
+    resource = Resource(
+        user_id=user.id,
+        title="S3 notes",
+        resource_type="file",
+        mime_type="text/plain",
+        original_filename="notes.txt",
+        storage_path="s3://studyflows/user/notes.txt",
+        parse_status="uploaded",
+        ocr_status="pending",
+        index_status="pending",
+        lifecycle_state="uploaded",
+    )
+    db_session.add(resource)
+    db_session.commit()
+
+    def _boom(*_args, **_kwargs):
+        raise RuntimeError("s3 download failed")
+
+    monkeypatch.setattr("app.indexing.pipeline.materialize_storage_path", _boom)
+    index_resource(db_session, resource_id=str(resource.id))
+    db_session.refresh(resource)
+    assert resource.parse_status == "failed"
+    assert resource.index_status == "failed"
+    assert resource.lifecycle_state == "failed"
+    assert resource.parse_error_code == "storage_read_error"
+
+
 def test_client_cannot_set_storage_path(client):
     created = client.post("/resources", json={"title": "Path injection", "storage_path": "s3://studyflows/other/secret.txt"})
     assert created.status_code == 200
