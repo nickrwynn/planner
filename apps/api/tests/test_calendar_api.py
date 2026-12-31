@@ -246,3 +246,208 @@ def test_approve_allows_preserved_session_of_done_task(client):
     ).json()
     approved = client.post(f"/calendar/proposals/{solved['id']}/approve", json={})
     assert approved.status_code == 200
+
+
+def test_find_a_spot_approval_keeps_preserved_session_fields(client):
+    kept_task = client.post("/tasks", json={"title": "Kept", "estimated_minutes": 60}).json()
+    kept = client.post(
+        "/calendar/blocks",
+        json={
+            "kind": "work_session",
+            "title": "Kept session",
+            "task_id": kept_task["id"],
+            "start_at": "2026-04-06T14:00:00+00:00",
+            "end_at": "2026-04-06T15:00:00+00:00",
+            "recurrence_rule": "FREQ=WEEKLY;COUNT=4",
+            "travel_minutes": 10,
+            "setup_minutes": 5,
+            "source": "native",
+        },
+    ).json()
+    inserted = client.post("/tasks", json={"title": "Inserted", "estimated_minutes": 60}).json()
+    solved = client.post(
+        "/calendar/solve",
+        json={
+            "horizon_start": "2026-04-06T12:00:00+00:00",
+            "horizon_end": "2026-04-08T12:00:00+00:00",
+            "scope": "find_a_spot",
+            "insert_task_ids": [inserted["id"]],
+        },
+    ).json()
+    assert solved["solver_status"] in {"OPTIMAL", "FEASIBLE"}
+    approved = client.post(f"/calendar/proposals/{solved['id']}/approve", json={})
+    assert approved.status_code == 200
+    blocks = {b["id"]: b for b in client.get("/calendar/blocks").json()}
+    preserved = blocks[kept["id"]]
+    assert preserved["recurrence_rule"] == "FREQ=WEEKLY;COUNT=4"
+    assert preserved["travel_minutes"] == 10
+    assert preserved["setup_minutes"] == 5
+    assert preserved["start_at"].startswith("2026-04-06T14:00:00")
+
+
+def test_approval_keeps_unassigned_work_session(client):
+    loose = client.post(
+        "/calendar/blocks",
+        json={
+            "kind": "work_session",
+            "title": "Unassigned review",
+            "start_at": "2026-04-06T16:00:00+00:00",
+            "end_at": "2026-04-06T17:00:00+00:00",
+        },
+    ).json()
+    client.post("/tasks", json={"title": "Essay", "estimated_minutes": 60})
+    solved = client.post(
+        "/calendar/solve",
+        json={"horizon_start": "2026-04-06T12:00:00+00:00", "horizon_end": "2026-04-07T12:00:00+00:00"},
+    ).json()
+    assert solved["solver_status"] in {"OPTIMAL", "FEASIBLE"}
+    assert client.post(f"/calendar/proposals/{solved['id']}/approve", json={}).status_code == 200
+    blocks = client.get("/calendar/blocks").json()
+    match = next(b for b in blocks if b["id"] == loose["id"])
+    assert match["title"] == "Unassigned review"
+    assert match["start_at"].startswith("2026-04-06T16:00:00")
+
+
+def test_locked_weekly_session_does_not_erase_remaining_effort(client):
+    task = client.post("/tasks", json={"title": "Reading", "estimated_minutes": 120}).json()
+    client.post(
+        "/calendar/blocks",
+        json={
+            "kind": "work_session",
+            "title": "Weekly reading",
+            "task_id": task["id"],
+            "start_at": "2026-04-06T14:00:00+00:00",
+            "end_at": "2026-04-06T14:30:00+00:00",
+            "locked": True,
+            "recurrence_rule": "FREQ=WEEKLY",
+        },
+    )
+    solved = client.post(
+        "/calendar/solve",
+        json={"horizon_start": "2026-04-06T12:00:00+00:00", "horizon_end": "2026-04-07T12:00:00+00:00"},
+    ).json()
+    assert solved["solver_status"] in {"OPTIMAL", "FEASIBLE"}
+    sessions = [s for s in solved["payload"]["sessions"] if s.get("task_id") == task["id"] and not s.get("locked")]
+    assert sessions, solved["payload"]
+
+
+def test_short_today_horizon_does_not_duplicate_later_session(client):
+    task = client.post("/tasks", json={"title": "Lab", "estimated_minutes": 60}).json()
+    client.post(
+        "/calendar/blocks",
+        json={
+            "kind": "work_session",
+            "title": "Later lab",
+            "task_id": task["id"],
+            "start_at": "2026-04-06T19:00:00+00:00",
+            "end_at": "2026-04-06T20:00:00+00:00",
+        },
+    )
+    solved = client.post(
+        "/calendar/solve",
+        json={
+            "horizon_start": "2026-04-06T12:00:00+00:00",
+            "horizon_end": "2026-04-06T18:00:00+00:00",
+            "scope": "today",
+        },
+    ).json()
+    assert solved["solver_status"] in {"OPTIMAL", "FEASIBLE"}
+    task_sessions = [s for s in solved["payload"]["sessions"] if s.get("task_id") == task["id"]]
+    assert len(task_sessions) == 1
+    assert task_sessions[0]["start"].startswith("2026-04-06T19:00:00")
+
+
+def test_undo_after_restore_returns_to_pre_restore_state(client, db_session):
+    from app.models.calendar import ScheduleSnapshot
+
+    keep = client.post(
+        "/calendar/blocks",
+        json={
+            "kind": "event",
+            "title": "Keep",
+            "start_at": "2026-04-06T13:00:00+00:00",
+            "end_at": "2026-04-06T14:00:00+00:00",
+        },
+    )
+    assert keep.status_code == 200
+    later = client.post(
+        "/calendar/blocks",
+        json={
+            "kind": "event",
+            "title": "Later",
+            "start_at": "2026-04-06T15:00:00+00:00",
+            "end_at": "2026-04-06T16:00:00+00:00",
+        },
+    )
+    assert later.status_code == 200
+    empty = (
+        db_session.query(ScheduleSnapshot)
+        .filter(ScheduleSnapshot.reason == "pre_create_block")
+        .order_by(ScheduleSnapshot.created_at.asc())
+        .first()
+    )
+    assert empty is not None
+    restored = client.post("/calendar/restore", json={"snapshot_id": str(empty.id)})
+    assert restored.status_code == 200
+    assert client.get("/calendar/blocks").json() == []
+    undone = client.post("/calendar/undo")
+    assert undone.status_code == 200
+    titles = {b["title"] for b in client.get("/calendar/blocks").json()}
+    assert titles == {"Keep", "Later"}
+
+
+def test_failed_block_create_does_not_consume_undo(client, monkeypatch):
+    created = client.post(
+        "/calendar/blocks",
+        json={
+            "kind": "event",
+            "title": "Keep",
+            "start_at": "2026-04-06T13:00:00+00:00",
+            "end_at": "2026-04-06T14:00:00+00:00",
+        },
+    )
+    assert created.status_code == 200
+
+    def boom(*_args, **_kwargs):
+        raise ValueError("STALE_PROPOSAL")
+
+    monkeypatch.setattr("app.services.calendar.bump_version", boom)
+    failed = client.post(
+        "/calendar/blocks",
+        json={
+            "kind": "event",
+            "title": "Broken",
+            "start_at": "2026-04-06T15:00:00+00:00",
+            "end_at": "2026-04-06T16:00:00+00:00",
+        },
+    )
+    assert failed.status_code == 409
+    monkeypatch.undo()
+    titles = {b["title"] for b in client.get("/calendar/blocks").json()}
+    assert titles == {"Keep"}
+    assert client.post("/calendar/undo").status_code == 200
+    assert client.get("/calendar/blocks").json() == []
+
+
+def test_restore_bumps_calendar_version(client, db_session):
+    from app.models.calendar import ScheduleSnapshot
+
+    client.post(
+        "/calendar/blocks",
+        json={
+            "kind": "event",
+            "title": "Keep",
+            "start_at": "2026-04-06T13:00:00+00:00",
+            "end_at": "2026-04-06T14:00:00+00:00",
+        },
+    )
+    before = client.get("/calendar/state").json()["calendar_version"]
+    snap = (
+        db_session.query(ScheduleSnapshot)
+        .filter(ScheduleSnapshot.reason == "pre_create_block")
+        .order_by(ScheduleSnapshot.created_at.asc())
+        .first()
+    )
+    restored = client.post("/calendar/restore", json={"snapshot_id": str(snap.id)})
+    assert restored.status_code == 200
+    assert restored.json()["calendar_version"] == before + 1

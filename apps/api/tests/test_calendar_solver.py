@@ -389,6 +389,69 @@ def test_generated_combinatorial_instances():
                 assert result.status != "INFEASIBLE"
 
 
+def test_today_scope_keeps_new_sessions_inside_window():
+    start, _ = _horizon()
+    problem = _problem(
+        horizon_end=start + timedelta(hours=1),
+        tasks=[SchedulableTask(task_id="hw", title="Homework", remaining_minutes=90, splittable=False)],
+        scope="today",
+    )
+    result = solve(problem)
+    assert result.status == "INFEASIBLE"
+    for session in result.sessions:
+        assert session.end <= start + timedelta(hours=1)
+
+
+def test_preserved_completed_session_does_not_count_as_split():
+    start, _ = _horizon()
+    done = Interval(
+        start=start,
+        end=start + timedelta(minutes=30),
+        title="Partial",
+        task_id="examprep",
+        completed=True,
+        kind="work_session",
+        block_id="done-1",
+    )
+    problem = _problem(
+        tasks=[
+            SchedulableTask(
+                task_id="examprep",
+                title="Exam prep",
+                remaining_minutes=60,
+                splittable=False,
+                min_session_minutes=60,
+                max_session_minutes=60,
+            )
+        ],
+        existing_sessions=[done],
+    )
+    result = solve(problem)
+    assert result.status in {"OPTIMAL", "FEASIBLE"}, result.explanation
+    assert validate_schedule(problem, result)["ok"]
+    assert any(s.block_id == "done-1" for s in result.sessions)
+
+
+def test_unassigned_work_session_is_preserved():
+    start, _ = _horizon()
+    loose = Interval(
+        start=start + timedelta(hours=2),
+        end=start + timedelta(hours=3),
+        title="Unassigned",
+        kind="work_session",
+        block_id="loose-1",
+    )
+    problem = _problem(
+        tasks=[SchedulableTask(task_id="hw", title="Homework", remaining_minutes=60)],
+        existing_sessions=[loose],
+        scope="everything",
+    )
+    result = solve(problem)
+    assert result.status in {"OPTIMAL", "FEASIBLE"}
+    assert any(s.block_id == "loose-1" and s.start == loose.start for s in result.sessions)
+    assert validate_schedule(problem, result)["ok"]
+
+
 def test_validator_rejects_overlap_independently():
     problem = _problem(tasks=[SchedulableTask(task_id="hw", title="Homework", remaining_minutes=60)])
     from app.scheduling.types import PlacedSession, SolveResult

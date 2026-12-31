@@ -92,14 +92,19 @@ def validate_schedule(problem: SchedulingProblem, result: SolveResult) -> dict:
             cursor += slot_delta
 
     tasks = {t.task_id: t for t in problem.tasks}
+    preserved_block_ids = {existing.block_id for existing in problem.existing_sessions if existing.block_id}
     minutes_by_task: dict[str, int] = {}
     sessions_by_task: dict[str, list] = {}
+    new_sessions_by_task: dict[str, list] = {}
     for session in sessions:
         if not session.task_id:
             continue
         dur = int((ensure_utc(session.end) - ensure_utc(session.start)).total_seconds() // 60)
-        minutes_by_task[session.task_id] = minutes_by_task.get(session.task_id, 0) + dur
         sessions_by_task.setdefault(session.task_id, []).append(session)
+        preserved = bool(session.block_id and session.block_id in preserved_block_ids)
+        if not preserved:
+            minutes_by_task[session.task_id] = minutes_by_task.get(session.task_id, 0) + dur
+            new_sessions_by_task.setdefault(session.task_id, []).append(session)
 
     for task in problem.tasks:
         got = minutes_by_task.get(task.task_id, 0)
@@ -110,18 +115,19 @@ def validate_schedule(problem: SchedulingProblem, result: SolveResult) -> dict:
                     f"Task '{task.title}' coverage {got} min is below remaining effort {task.remaining_minutes} min"
                 )
         placed = sessions_by_task.get(task.task_id, [])
-        if not task.splittable and len(placed) > 1:
-            errors.append(f"Non-splittable task '{task.title}' was split into {len(placed)} sessions")
+        placed_new = new_sessions_by_task.get(task.task_id, [])
+        if not task.splittable and len(placed_new) > 1:
+            errors.append(f"Non-splittable task '{task.title}' was split into {len(placed_new)} sessions")
         if task.splittable:
-            for session in placed:
+            for session in placed_new:
                 dur = int((ensure_utc(session.end) - ensure_utc(session.start)).total_seconds() // 60)
-                if task.min_session_minutes and dur + problem.slot_minutes <= task.min_session_minutes and len(placed) > 1:
+                if task.min_session_minutes and dur + problem.slot_minutes <= task.min_session_minutes and len(placed_new) > 1:
                     errors.append(f"Session for '{task.title}' is shorter than min_session_minutes")
                 if task.max_session_minutes and dur > task.max_session_minutes + problem.slot_minutes:
                     errors.append(f"Session for '{task.title}' exceeds max_session_minutes")
         if task.deadline is not None:
             deadline = ensure_utc(task.deadline)
-            for session in placed:
+            for session in placed_new:
                 if ensure_utc(session.end) > deadline:
                     errors.append(f"Task '{task.title}' session ends after its deadline")
         for pred in task.depends_on:

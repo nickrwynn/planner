@@ -10,8 +10,8 @@
 
 | Command | Result |
 | --- | --- |
-| `python3 -m pytest -q` from `apps/api` | **174 passed** (145 baseline + 29 calendar) |
-| `python3 -m pytest -q tests/test_calendar_solver.py tests/test_calendar_api.py` | **29 passed** |
+| `python3 -m pytest -q` from `apps/api` | **184 passed** (145 baseline + 39 calendar) |
+| `python3 -m pytest -q tests/test_calendar_solver.py tests/test_calendar_api.py` | **39 passed** |
 | Reliability subset `tests/test_jobs.py tests/test_indexing_pipeline.py tests/test_telemetry.py tests/test_resources.py tests/test_startup_config.py` | **82 passed** |
 | `python3 scripts/check_web_api_contracts.py` | OK |
 | `python3 apps/api/scripts/check_migrations.py` | Migration integrity OK (26 files) |
@@ -36,7 +36,8 @@ Solver tests ran with `CURSOR_API_KEY` and `OPENAI_API_KEY` unset.
 - Conversational UI and NL intent are WP-P1-CAL-02.
 - Personalized duration learning is WP-P2-INT-02B.
 - Postgres migration upgrade was not executed on this VM (no Docker). CI `migrations` job is the remaining verification.
-- CI-01 is on `main`. The `api_tests` job count pin is updated from 145 to 174 so the new calendar tests stay required.
+- CI-01 is on `main`. The `api_tests` job count pin is updated from 145 to 184 so the new calendar tests stay required.
+- Follow-up fixes cover preserved-session approval, restore/undo transactions, scoped windows, recurring remaining effort, and split checks that ignore preserved sessions.
 
 ## Release recommendation
 
